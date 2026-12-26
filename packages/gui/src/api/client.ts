@@ -343,7 +343,7 @@ export const api = {
   deleteDiagram: (repositoryId: string, diagramId: string) => request<{ deleted: boolean; diagramId: string }>(`/api/repositories/${repositoryId}/diagrams/${encodeURIComponent(diagramId)}`, { method: "DELETE" }),
   /** 只提交发生变化的位置，不生成新版本（版本只由 agent 修改结构时产生）。 */
   saveDiagramGeometry: (repositoryId: string, diagramId: string, positions: DiagramPosition[], groups?: DiagramPosition[]) => request<{ diagram: Diagram }>(`/api/repositories/${repositoryId}/diagrams/${encodeURIComponent(diagramId)}/geometry`, { method: "PUT", body: JSON.stringify({ positions, ...(groups ? { groups } : {}) }) }),
-  /** 恢复到指定版本的快照（index 为 versions 下标，从旧到新）；引擎会新增一条恢复记录，不截断历史。 */
+  /** 恢复到指定版本的快照（index 为 versions 下标，从旧到新）；引擎只写一条 `diagram_restored` 审计记录，不新增版本、不截断历史。 */
   restoreDiagram: (repositoryId: string, diagramId: string, index: number) => request<{ diagram: Diagram }>(`/api/repositories/${repositoryId}/diagrams/${encodeURIComponent(diagramId)}/restore`, { method: "POST", body: JSON.stringify({ index }) }),
   getPractice: (repositoryId: string) => request<PracticeSummary>(`/api/repositories/${repositoryId}/practice`),
   getLearner: (repositoryId: string) => request<RepoLearningRecord>(`/api/repositories/${repositoryId}/learner`),

@@ -510,7 +510,7 @@ export class ExerciseService {
     return exercise;
   }
 
-  /** LLM 出题路径：由模型在单轮调用内判断能否出题；模型拒绝或前置条件不满足都记录 `exercise_declined`。 */
+  /** LLM 出题路径：由模型在单轮调用内判断能否出题；无候选、模型拒绝或校验不通过都记录 `exercise_declined`，缺主题或模型直接抛错。 */
   private async nextLlm(repository: PracticeRepository, requested: { tag?: string; tagId?: string; variantNonce?: number }, provider: LlmProvider | undefined, faces?: ExerciseFaces, progress?: ExerciseProgressSink): Promise<Exercise> {
     const tag = (requested.tag ?? "").trim();
     if (!tag) throw new Error("出题需要先填主题名称；请在「＋ 配置」里填写。");

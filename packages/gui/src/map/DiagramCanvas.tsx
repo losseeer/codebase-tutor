@@ -218,7 +218,7 @@ export function DiagramCanvas({ diagram, warnings, saveState, saveError, loading
     setFlash(arrived);
     const timer = window.setTimeout(() => setFlash([]), 2400);
     return () => window.clearTimeout(timer);
-    // structure 是节点/边/分组数量的拼接，用作下面 effect 的依赖键。
+    // structure 是节点/边/分组数量的拼接，用作本 effect 的依赖键。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [diagram?.id, structure]);
 

@@ -206,7 +206,7 @@ export async function completeWithReadTool(input: ReadToolLoopInput): Promise<Re
   let attemptRounds = 0;
   let succeededReads = 0;
   let externalCalls = 0;
-  /** 记录同参数调用出现的轮次；再次出现时不再执行，直接返回「已查」。 */
+  /** 记录同参数调用出现的轮次；再次出现时不再执行，直接回一句已经调过。 */
   const seenCalls = new Map<string, number>();
   let asked: AskUserAudit | undefined;
   let askRefused: string | undefined;

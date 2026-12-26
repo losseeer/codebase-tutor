@@ -131,7 +131,7 @@ export function saveGeometry(database: TutorDatabase, diagram: Diagram, position
   return next;
 }
 
-/** 恢复到某一版，并在历史末尾追加一版记录这次恢复。 */
+/** 恢复到某一版，不追加版本条目；当前结构已经是这一版时直接返回原图。 */
 export function restoreVersion(database: TutorDatabase, diagram: Diagram, index: number): Diagram | undefined {
   const version = diagram.versions[index];
   if (!version) return undefined;

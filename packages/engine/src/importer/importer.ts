@@ -166,7 +166,7 @@ export function sameIngestedContent(previous: RepositoryIndex, next: RepositoryI
   });
 }
 
-/** 新鲜度判定（只报告，不自动重分析）：内容不一致为 stale，HEAD 变化为 drifted，无 HEAD 记录为 unknown。 */
+/** 新鲜度判定（只报告，不自动重分析）：内容不一致为 stale；内容未变时 HEAD 变化为 drifted、一致为 fresh；缺少任一 HEAD 记录为 unknown。 */
 function judgeFreshness(repositoryPath: string, index: RepositoryIndex, analysis: RepositoryAnalysis): RepositoryFreshness {
   const { versionStamp, changedFiles } = stampAndDiff(repositoryPath, index);
   const headNow = gitHeadOf(repositoryPath);
