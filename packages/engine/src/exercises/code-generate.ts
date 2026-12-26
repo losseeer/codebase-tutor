@@ -515,8 +515,8 @@ export function tooFarFromSolution(proposal: CodeProposal): boolean {
   const given = proposal.given.map((file) => file.contents).join("\n");
   const solution = proposal.solution.map((file) => file.contents).join("\n");
   const total = effectiveLines(solution).length;
-  // 给定件相对参考解允许改动的有效代码行数：下限 3 行，上限 15 行，且不超过总行数的 10%。
-  // 阈值过高时，200 行的参考解可改 60 行。
+  // 给定件相对参考解允许改动的有效代码行数：取总行数的 10%（向上取整），保底 3 行、封顶 15 行。
+  // 若按 30% 计算，200 行的参考解可改 60 行，「改一笔」就没有意义。
   const allowed = Math.max(3, Math.min(15, Math.ceil(total * 0.1)));
   return changedLines(given, solution) > allowed;
 }
