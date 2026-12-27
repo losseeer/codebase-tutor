@@ -142,7 +142,7 @@ export function contentHashOf(repoPath: string, path: string): string | undefine
   }
 }
 
-/** 把校验后的笔记写进仓；单个文件 hash 无法读取就跳过该文件（不写半份）。 */
+/** 把校验后的笔记写进仓；单个文件 hash 无法读取就跳过该文件（不写半份）。返回去重后实际新增的条数。 */
 export function recordExamNotes(repoPath: string, notes: ExamNote[], at: string): number {
   if (!notes.length) return 0;
   const store = loadExamNoteStore(repoPath);
@@ -152,14 +152,22 @@ export function recordExamNotes(repoPath: string, notes: ExamNote[], at: string)
     list.push(note);
     byPath.set(note.path, list);
   }
-  let written = 0;
+  const keyOf = (note: ExamNote): string => `${note.point}:${note.line}`;
+  let added = 0;
+  let touched = false;
   for (const [path, incoming] of byPath) {
     const hash = contentHashOf(repoPath, path);
     if (!hash) continue;
-    store.files[path] = mergeExamNotes(store.files[path], incoming, hash, at);
-    written += incoming.length;
+    const existing = store.files[path];
+    const before = existing && existing.hash === hash ? new Set(existing.points.map(keyOf)) : new Set<string>();
+    const merged = mergeExamNotes(existing, incoming, hash, at);
+    touched = true;
+    for (const note of merged.points) {
+      if (!before.has(keyOf(note))) added += 1;
+    }
+    store.files[path] = merged;
   }
-  if (written) {
+  if (touched) {
     try { saveExamNoteStore(repoPath, store); }
     catch (error) {
       // 笔记是诊断数据：写盘失败只留痕，不能冒泡成 provider_error 把整道题判死。
@@ -167,5 +175,5 @@ export function recordExamNotes(repoPath: string, notes: ExamNote[], at: string)
       return 0;
     }
   }
-  return written;
+  return added;
 }

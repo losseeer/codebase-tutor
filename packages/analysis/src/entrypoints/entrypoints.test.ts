@@ -13,4 +13,10 @@ describe("Go 入口判定", () => {
     const main = detectEntrypoints("/tmp/repo", [file("main.go")], new Map([["main.go", "package main\nfunc main() {}\n"]]));
     expect(main.map((anchor) => anchor.path)).toEqual(["main.go"]);
   });
+
+  it("字符串里的注释符号不吞掉后面的 main", () => {
+    const content = "package main\nvar a = \"/*\"\nfunc main() {}\nvar b = \"*/\"\nvar c = `// raw`\n";
+    const anchors = detectEntrypoints("/tmp/repo", [file("main.go")], new Map([["main.go", content]]));
+    expect(anchors.map((anchor) => anchor.path)).toEqual(["main.go"]);
+  });
 });

@@ -65,10 +65,46 @@ function detectMainFunctionEntrypoints(contents: Map<string, string>): SourceAnc
   return anchors;
 }
 
-/** Go 注释按等长空格清除：文档示例里的 `func main()` 不是入口。 */
+/** Go 注释按等长空格清除：文档示例里的 `func main()` 不是入口；字符串字面量里的注释符号原样保留。 */
 function stripGoComments(content: string): string {
-  return content
-    .replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "))
-    .replace(/\/\/[^\n]*/g, (line) => " ".repeat(line.length));
+  let out = "";
+  let index = 0;
+  let state: "normal" | "line" | "block" | "string" | "raw" | "rune" = "normal";
+  while (index < content.length) {
+    const ch = content[index]!;
+    const next = content[index + 1];
+    if (state === "line") {
+      if (ch === "\n") { out += ch; state = "normal"; } else out += " ";
+      index += 1;
+      continue;
+    }
+    if (state === "block") {
+      if (ch === "*" && next === "/") { out += "  "; state = "normal"; index += 2; continue; }
+      out += ch === "\n" ? "\n" : " ";
+      index += 1;
+      continue;
+    }
+    if (state === "string" || state === "rune") {
+      out += ch;
+      if (ch === "\\") { out += content[index + 1] ?? ""; index += 2; continue; }
+      if ((state === "string" && ch === "\"") || (state === "rune" && ch === "'")) state = "normal";
+      index += 1;
+      continue;
+    }
+    if (state === "raw") {
+      out += ch;
+      if (ch === "`") state = "normal";
+      index += 1;
+      continue;
+    }
+    if (ch === "/" && next === "/") { out += "  "; state = "line"; index += 2; continue; }
+    if (ch === "/" && next === "*") { out += "  "; state = "block"; index += 2; continue; }
+    if (ch === "\"") state = "string";
+    else if (ch === "`") state = "raw";
+    else if (ch === "'") state = "rune";
+    out += ch;
+    index += 1;
+  }
+  return out;
 }
 

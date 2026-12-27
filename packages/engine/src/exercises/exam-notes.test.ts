@@ -101,4 +101,14 @@ describe("落盘", () => {
     expect(after.files["src.java"]?.points[0]?.why).toBe("新");
     expect(readFileSync(join(root, EXAM_NOTES_FILE), "utf8")).toContain('"version": 3');
   });
+
+  it("返回去重后实际新增条数：重复提交同一考点不重复计数", () => {
+    const root = mkdtempSync(join(tmpdir(), "exam-notes-"));
+    roots.push(root);
+    writeFileSync(join(root, "src.java"), "class A {}\n", "utf8");
+    const first = [note({ path: "src.java", point: "java.boxed-equality", line: 3 })];
+    expect(recordExamNotes(root, first, "2026-11-07T00:00:00Z")).toBe(1);
+    expect(recordExamNotes(root, first, "2026-11-07T00:01:00Z")).toBe(0);
+    expect(loadExamNoteStore(root).files["src.java"]?.points).toHaveLength(1);
+  });
 });
