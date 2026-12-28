@@ -35,10 +35,6 @@ function shortTime(at: string): string {
 }
 
 function stepMeta(step: TraceStep): string {
-  if (step.kind === "context") {
-    const chars = step.chars ?? step.text?.length ?? 0;
-    return [chars ? `${chars} 字` : "", step.truncated ? "已截断" : ""].filter(Boolean).join(" · ");
-  }
   const round = step.round === undefined ? "" : step.kind === "model" ? `第 ${step.round} 次` : `第 ${step.round} 轮`;
   // 模型调用非流式，拿不到首 token 时刻；显示输出速度
   const speed = step.kind === "model" && step.status === "ok" && step.outputTokens && step.ms && step.ms > 200
@@ -122,8 +118,10 @@ function TraceModal({ runs, repositoryId, scope, threadId, practiceOperation, on
   const shownGenerations = generationRuns.map(filterRun).filter((run): run is TraceRun => run !== null);
   const matchedSteps = [...shownChat, ...shownGenerations].reduce((sum, run) => sum + run.steps.length, 0);
   const selectedRun = selected ? merged.find((run) => run.runId === selected.runId) : undefined;
-  const selectedStep = selected && selectedRun ? selectedRun.steps.find((step) => traceStepKey(step) === selected.key) : undefined;
+  const selectedStep = selected && selectedRun && selected.key !== CONTEXT_GROUP_KEY ? selectedRun.steps.find((step) => traceStepKey(step) === selected.key) : undefined;
+  const selectedContextSteps = selected && selectedRun && selected.key === CONTEXT_GROUP_KEY ? selectedRun.steps.filter((step) => step.kind === "context") : [];
   const pick = (run: TraceRun, step: TraceStep): void => setSelected({ runId: run.runId, key: traceStepKey(step) });
+  const pickContext = (run: TraceRun): void => setSelected({ runId: run.runId, key: CONTEXT_GROUP_KEY });
   /** 找到这一轮对应的消息：先按 runId；老消息没有 runId，按「消息落库时刻 ≈ 回合结束时刻」兜底。 */
   const findRunNode = (run: TraceRun): HTMLElement | null => {
     const byRun = document.querySelector<HTMLElement>(`[data-run-id="${run.runId.replace(/"/g, '\\"')}"]`);
@@ -240,7 +238,7 @@ function TraceModal({ runs, repositoryId, scope, threadId, practiceOperation, on
               {filtering && !shownChat.length && !shownGenerations.length ? (
                 <p className="field-note">没有匹配的步骤。</p>
               ) : (
-                <div className={`trace-layout${selectedStep ? " with-inspector" : ""}`}>
+                <div className={`trace-layout${selectedStep || selectedContextSteps.length ? " with-inspector" : ""}`}>
                   <div className="trace-list">
                     {shownGenerations.length ? (
                       <section className="trace-generation">
@@ -271,7 +269,19 @@ function TraceModal({ runs, repositoryId, scope, threadId, practiceOperation, on
                                 <span className="trace-round-status">{STATUS_LABEL[run.status]}</span>
                                 <span className="trace-round-line" />
                               </div>
-                              {stepsOfRun(run).map((step) => {
+                              {groupTraceRows(stepsOfRun(run)).map((row) => {
+                                if (row.kind === "context") {
+                                  return (
+                                    <ContextRow
+                                      key={CONTEXT_GROUP_KEY}
+                                      runId={run.runId}
+                                      steps={row.steps}
+                                      selected={selected?.runId === run.runId && selected.key === CONTEXT_GROUP_KEY}
+                                      onSelect={() => pickContext(run)}
+                                    />
+                                  );
+                                }
+                                const step = row.step;
                                 const key = traceStepKey(step);
                                 return (
                                   <TraceRow
@@ -290,7 +300,15 @@ function TraceModal({ runs, repositoryId, scope, threadId, practiceOperation, on
                     ) : null}
                     {historyError ? <p className="field-note">轨迹读取失败：{historyError}</p> : null}
                   </div>
-                  {selectedRun && selectedStep ? (
+                  {selectedRun && selectedContextSteps.length ? (
+                    <ContextInspector
+                      run={selectedRun}
+                      steps={selectedContextSteps}
+                      canLocate={Boolean(selectedRun.threadId) && selectedRun.scene !== "practice.generate"}
+                      onLocate={() => locate(selectedRun)}
+                      onClose={() => setSelected(null)}
+                    />
+                  ) : selectedRun && selectedStep ? (
                     <TraceInspector
                       run={selectedRun}
                       step={selectedStep}
@@ -446,6 +464,84 @@ function replyPreview(reply: string): string {
   }
   const line = text.split("\n").map((item) => item.trim()).find(Boolean) ?? "";
   return line.length > 60 ? `${line.slice(0, 60)}…` : line;
+}
+
+const CONTEXT_GROUP_KEY = "~context";
+
+/** 同一回合的上下文步在列表里收成一行，其余步骤按原顺序保留。 */
+function groupTraceRows(steps: TraceStep[]): ({ kind: "step"; step: TraceStep } | { kind: "context"; steps: TraceStep[] })[] {
+  const contexts = steps.filter((step) => step.kind === "context");
+  if (!contexts.length) return steps.map((step) => ({ kind: "step" as const, step }));
+  let placed = false;
+  const rows: ({ kind: "step"; step: TraceStep } | { kind: "context"; steps: TraceStep[] })[] = [];
+  for (const step of steps) {
+    if (step.kind === "context") {
+      if (!placed) { rows.push({ kind: "context", steps: contexts }); placed = true; }
+      continue;
+    }
+    rows.push({ kind: "step", step });
+  }
+  return rows;
+}
+
+function contextChars(step: TraceStep): number {
+  return step.chars ?? step.text?.length ?? 0;
+}
+
+function ContextRow({ steps, runId, selected, onSelect }: { steps: TraceStep[]; runId: string; selected?: boolean; onSelect: () => void }): ReactElement {
+  const chars = steps.reduce((sum, step) => sum + contextChars(step), 0);
+  const truncated = steps.some((step) => step.truncated);
+  const meta = `${steps.length} 段 · ${chars} 字${truncated ? " · 已截断" : ""}`;
+  const label = `完整上下文（${steps.length} 段）`;
+  return (
+    <div className={`trace-step context${selected ? " selected" : ""}`} data-step-key={CONTEXT_GROUP_KEY} data-run-id={runId}>
+      <button type="button" className="trace-step-btn" aria-pressed={Boolean(selected)} onClick={onSelect}>
+        <span className="trace-dot ok trace-step-status" />
+        <span className="trace-step-kind context">上下文</span>
+        <span className="trace-step-label" title="在右侧查看完整上下文">{label}</span>
+        <span className="trace-step-meta">{meta}</span>
+        <span className="trace-chevron"><Icon name="arrowRight" size={12} /></span>
+      </button>
+    </div>
+  );
+}
+
+function ContextInspector({ run, steps, canLocate, onLocate, onClose }: { run: TraceRun; steps: TraceStep[]; canLocate: boolean; onLocate: () => void; onClose: () => void }): ReactElement {
+  const chars = steps.reduce((sum, step) => sum + contextChars(step), 0);
+  const truncated = steps.some((step) => step.truncated);
+  const meta: [string, string][] = [
+    ["段数", `${steps.length} 段`],
+    ["字数", `${chars} 字`],
+    ...(truncated ? [["截断", "是"] as [string, string]] : [])
+  ];
+  return (
+    <aside className="trace-inspector" aria-label="上下文详情">
+      <div className="trace-inspector-head">
+        <span className="trace-step-kind context">上下文</span>
+        <span className="trace-inspector-title" title="完整上下文">完整上下文</span>
+        <button type="button" className="icon-btn" aria-label="关闭详情" title="关闭" onClick={onClose}><Icon name="x" size={12} /></button>
+      </div>
+      <dl className="trace-inspect-meta">
+        {meta.map(([key, value]) => (
+          <div key={key}><dt>{key}</dt><dd>{value}</dd></div>
+        ))}
+      </dl>
+      {steps.map((step, index) => (
+        <InspectSection
+          key={step.stepId ?? `${step.source ?? "context"}-${index}`}
+          label={`${step.label} · ${contextChars(step)} 字${step.truncated ? " · 已截断" : ""}`}
+          text={step.text ?? ""}
+        />
+      ))}
+      <div className="trace-inspector-foot">
+        {canLocate ? (
+          <button type="button" className="btn btn-sm btn-ghost" onClick={onLocate}>在对话中定位</button>
+        ) : (
+          <span className="field-note">{run.scene === "practice.generate" ? "出题运行没有对应的对话消息。" : "这条运行没有绑定会话，无法定位。"}</span>
+        )}
+      </div>
+    </aside>
+  );
 }
 
 function TraceRow({ step, runId, selected, onSelect }: { step: TraceStep; runId: string; selected?: boolean; onSelect: () => void }): ReactElement {
