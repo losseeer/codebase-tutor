@@ -24,7 +24,6 @@ function reportRecoveredDrafts(repositoryId: string, recovered: readonly DraftRo
 }
 
 function settleRecovered(database: TutorDatabase, repositoryId: string, recovered: DraftRollback[], audit: AuditSink | undefined, reason: string): void {
-  if (!recovered.length) return;
   for (const threadId of new Set(recovered.map((draft) => draft.threadId).filter(Boolean))) database.checkpoints.clearThread(threadId);
   reportRecoveredDrafts(repositoryId, recovered, audit, reason);
 }
