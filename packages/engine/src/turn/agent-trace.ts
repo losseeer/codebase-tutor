@@ -35,7 +35,7 @@ export function emitAgentTrace(step: Omit<AgentTracePayload, "seq" | "at">): voi
       ...(argsText ? { args: argsText } : {}),
       ...(resultText ? { result: resultText } : {}),
       ...(textText ? { text: textText } : {}),
-      ...(step.truncated || (text && textText !== text) ? { truncated: true } : {}),
+      ...(step.truncated || (text && textText !== maskSecrets(text).text) ? { truncated: true } : {}),
       seq: ++seq,
       at: new Date().toISOString()
     }
