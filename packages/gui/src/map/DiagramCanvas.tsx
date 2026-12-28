@@ -356,7 +356,7 @@ export function DiagramCanvas({ diagram, warnings, saveState, saveError, loading
     return {
       key: version.at ?? String(index),
       label: <><b className="mono">{versionTime(version.at)}</b>{` · ${version.note}`}{current ? "（当前）" : ""}</>,
-      title: restoreDisabled ? "回合进行中，暂不能恢复版本" : current ? "就是现在这一版；恢复它不会多记一版" : `恢复到 ${versionTime(version.at)} 这一版（内容变了才存一版，历史不截断）`,
+      title: restoreDisabled ? "回合进行中，暂不能恢复版本" : current ? "就是现在这一版；恢复它不会多记一版" : `恢复到 ${versionTime(version.at)} 这一版（历史不截断）`,
       ...(restoreDisabled ? { disabled: true } : {}),
       onSelect: () => { if (!restoreDisabled) onRestore(index); }
     };
