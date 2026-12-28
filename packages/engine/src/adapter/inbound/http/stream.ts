@@ -58,9 +58,9 @@ export function replayTypewriter(send: (event: ScopedStreamFrame) => void, text:
 }
 
 /** 开一轮工作区对话流；`turnHandle.dispose()` 由调用方在 finally 调用。 */
-export function beginScopedStream(request: FastifyRequest, reply: FastifyReply, scene: TurnScene, turnId: unknown): { send: (event: ScopedStreamFrame) => void; turnHandle: TurnHandle } {
+export function beginScopedStream(request: FastifyRequest, reply: FastifyReply, scene: TurnScene, turnId: unknown, repositoryId?: string): { send: (event: ScopedStreamFrame) => void; turnHandle: TurnHandle } {
   reply.hijack();
-  return { send: openSseStream(request, reply), turnHandle: beginTurn(turnId, scene) };
+  return { send: openSseStream(request, reply), turnHandle: beginTurn(turnId, scene, repositoryId) };
 }
 
 /** 回合失败收尾：中止写 `turn_aborted`，不写正文。 */

@@ -7,6 +7,8 @@ import { LlmAbortedError } from "../port/llm-provider.js";
 import { factsToolFor, setDiagramToolFor } from "../../infrastructure/canvas-tools.js";
 import { searchCorpusFor, turnBudgetGuard } from "../orchestration/paid-turn.js";
 import { turnCheckpointChannel } from "../runtime/turn-checkpoint.js";
+import { abandonThreadDiagramDrafts, commitThreadDiagramDrafts } from "../../infrastructure/diagram-drafts.js";
+import type { TurnCheckpointChannel } from "../../source/tool-loop.js";
 import { auditsFromResult, modelCallPayload, recordUnfinishedTurn } from "../runtime/turn-audit.js";
 import { dedupeFileReads, fileReadAuditPayload } from "../../source/read-file.js";
 import { skillReadAuditPayload } from "../../source/tools/types.js";
@@ -110,6 +112,17 @@ export async function runMapChat(
     const askGiven = !(input.scopePaths?.length || input.path)
       && (Boolean(input.resumeAsk) || consecutiveAskedTurns(threadEvents) < ASK_STREAK_LIMIT);
     let writtenDiagram: { id: string; name: string } | undefined;
+    const draftKey = turn.threadId ?? "";
+    const checkpointBase = turnCheckpointChannel({ repositoryPath: repository.path, threadId: draftKey, scene: "map.chat", ...(turn.threadId ? {} : { enabled: false }) });
+    // 同题续跑（error/interrupted）与 ask 认领保留草稿；新回合开始时旧草稿按放弃回滚并提示。
+    const checkpoint: TurnCheckpointChannel = {
+      ...checkpointBase,
+      restore: (inputHash) => {
+        const restored = checkpointBase.restore(inputHash);
+        if (!restored) abandonThreadDiagramDrafts(overlayDatabase, repository.index.repositoryId, draftKey, threadJournal, "abandoned");
+        return restored;
+      }
+    };
     const result = await mapChat({
       profile: profileStore.profileForPrompt(),
       repoPath: repository.path, analysis: repository.analysis, scopePaths: input.scopePaths, path: input.path, content: turn.question, history: turn.history, provider,
@@ -128,7 +141,7 @@ export async function runMapChat(
       diagram: setDiagramToolFor(repository, overlayDatabase, turn.threadId, input.diagramId, (diagram) => { writtenDiagram = diagram; }),
       facts: factsToolFor(repository, overlayDatabase),
       // 同一线程同一问题从这里续跑
-      checkpoint: turnCheckpointChannel({ repositoryPath: repository.path, threadId: turn.threadId ?? "", scene: "map.chat", ...(turn.threadId ? {} : { enabled: false }) }),
+      checkpoint,
       budgetGuard: turnBudgetGuard(repository.handle),
       ...(await externalAndSkills(lightLlm())),
       ...(stream.signal ? { signal: stream.signal } : {})
@@ -139,6 +152,10 @@ export async function runMapChat(
       throw new LlmAbortedError();
     }
     finishMapChatTurn(repository, provider, turn.threadId, turn.question, result);
+    // 只有正常答完才把本轮图草稿提交成一版；中断、等待提问都不落版。
+    if (!result.interrupted && !result.asked) {
+      commitThreadDiagramDrafts(overlayDatabase, repository.index.repositoryId, draftKey);
+    }
     return {
       reply: result.reply,
       provider: result.provider,

@@ -196,9 +196,9 @@ export type ScopedStreamFrame =
   | { type: "aborted"; scene: TurnScene }
   | { type: "done"; [key: string]: unknown };
 
-/** 全局广播事件：产物变化发 repository.updated，图变化发 diagram_updated；几何拖动不广播。 */
+/** 全局广播事件：产物变化发 repository.updated，图变化发 diagram_updated，草稿回滚发 diagram_recovered；几何拖动不广播。 */
 export const serverEventSchema = z.object({
-  type: z.enum(["import.progress", "repository.updated", "diagram_updated", "exercise.progress", "agent.trace"]),
+  type: z.enum(["import.progress", "repository.updated", "diagram_updated", "diagram_recovered", "exercise.progress", "agent.trace"]),
   payload: z.record(z.string(), z.unknown())
 });
 export type ServerEvent = z.infer<typeof serverEventSchema>;

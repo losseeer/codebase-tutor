@@ -38,6 +38,8 @@ export interface DiagramWriteContext {
   facts?: FactsPairChecker;
   /** 画布上正打开的那张：draw 省略 diagram 时落到它。 */
   openDiagramId?: string;
+  /** 给定时结构改动先记为草稿，回合正常结束才提交版本；缺省单次写入立即存版。 */
+  pendingOwner?: string;
 }
 
 const ORIGIN_RANK: Record<DiagramEdge["origin"], number> = { inferred: 0, code: 1, static: 2 };
@@ -280,14 +282,19 @@ export function applyDiagramEdit(context: DiagramWriteContext, request: DiagramE
     const createNew = wanted === "new" || (!wanted && !fallback);
     if (createNew) {
       const diagram = buildDiagram(context.repositoryId, { id: diagramId(id()), name: context.store.uniqueName(normalizeDiagramName(edit.name)), source: via === "agent" ? "agent" : "me", body: laid.body });
-      const saved = context.store.insert(diagram);
+      const saved = context.pendingOwner === undefined
+        ? context.store.insert(diagram)
+        : context.store.insertDraft(diagram, "agent 初版", context.pendingOwner);
       context.journal.append("diagram_created", { diagram: saved.id, name: saved.name, source: saved.source, nodes: saved.body.nodes.length, edges: saved.body.edges.length, downgraded: settled.downgraded, via });
       context.onApplied?.({ repositoryId: context.repositoryId, diagramId: saved.id, action: "draw" });
       return { ok: true, text: `画好了「${saved.name}」：${saved.body.nodes.length} 个节点、${saved.body.edges.length} 条边，已存进图库并留了第一版${laidNote}。${downgradeNote(settled.downgraded)}`, diagram: saved };
     }
     const target = resolveTarget(context, wanted || fallback || "");
     if ("error" in target) return refuse(target.error);
-    const saved = context.store.applyStructure(target.diagram, laid.body, via === "agent" ? "agent 重画" : "重画");
+    const drawNote = via === "agent" ? "agent 重画" : "重画";
+    const saved = context.pendingOwner === undefined
+      ? context.store.applyStructure(target.diagram, laid.body, drawNote)
+      : context.store.writeDraft(target.diagram, laid.body, drawNote, context.pendingOwner);
     context.journal.append("diagram_edited", {
       diagram: saved.id, action: "draw", target: "",
       nodes: saved.body.nodes.length, edges: saved.body.edges.length,
@@ -349,7 +356,10 @@ export function applyDiagramEdit(context: DiagramWriteContext, request: DiagramE
   function finish(done: Exclude<DiagramEdit, { action: "draw" }>, override: string): DiagramWriteOutcome {
     const settled = settleBody(body, index, context);
     if (typeof settled === "string") return refuse(settled);
-    const saved = context.store.applyStructure(diagram, settled.body, versionNoteOf(done, nameOf));
+    const note = versionNoteOf(done, nameOf);
+    const saved = context.pendingOwner === undefined
+      ? context.store.applyStructure(diagram, settled.body, note)
+      : context.store.writeDraft(diagram, settled.body, note, context.pendingOwner);
     context.journal.append("diagram_edited", {
       diagram: saved.id, action: done.action, target: "target" in done ? done.target : "node" in done ? done.node.id : "edge" in done ? done.edge.id : "group" in done ? done.group.id : "",
       nodes: saved.body.nodes.length, edges: saved.body.edges.length, dropped_nodes: Math.max(0, settledBefore - saved.body.nodes.length), downgraded: settled.downgraded, via

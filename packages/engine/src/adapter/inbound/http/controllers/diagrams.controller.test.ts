@@ -4,7 +4,8 @@ import type { Diagram, DiagramBody, DiagramSummary } from "@codebase-tutor/domai
 import { createRouteFixture, OK_REPLY, type RouteFixture } from "../controller-test-kit.js";
 import { TutorDatabase } from "../../../outbound/persistence/database.js";
 import { buildDiagram, diagramId } from "@codebase-tutor/domain";
-import { applyStructure } from "../../../outbound/persistence/diagrams.js";
+import { applyStructure, DIAGRAM_PENDING_TTL_MS, writeDraftStructure } from "../../../outbound/persistence/diagrams.js";
+import { beginTurn } from "../../../../application/runtime/turn-registry.js";
 
 /** 画图工作区路由：图库的建/改名/删/恢复、几何只写位置、结构只由 `set_diagram` 写。 */
 const fx: RouteFixture = createRouteFixture();
@@ -211,9 +212,53 @@ describe("画图工作区：图库、几何只存位置、结构归 agent", () =
     expect(fx.lastEvent("diagram_edited").payload).toMatchObject({ diagram: seeded.id, action: "add_edge", downgraded: 1, via: "agent" });
     expect(fx.sentTools.length, "这一轮只发了对话本身那两趟：改图一格模型都不发").toBe(before + 2);
   });
+
+
+  it("回合进行中禁用恢复版本；结束后恢复照常", async () => {
+    const item = seed("回合中禁恢复");
+    const editor = new TutorDatabase(fx.repoDir);
+    try {
+      applyStructure(editor, item, { ...item.body, nodes: [] }, "改过一版");
+    } finally {
+      editor.close();
+    }
+    const handle = beginTurn("diagram-restore-lock", "map_chat", fx.repositoryId);
+    try {
+      const locked = await fx.app.inject({ method: "POST", url: `${base()}/${item.id}/restore`, payload: { index: 0 } });
+      expect(locked.statusCode).toBe(409);
+      expect((locked.json() as { reason?: string }).reason).toBe("turn_running");
+    } finally {
+      handle.dispose();
+    }
+    const after = await fx.app.inject({ method: "POST", url: `${base()}/${item.id}/restore`, payload: { index: 0 } });
+    expect(after.statusCode).toBe(200);
+  });
+
+
+  it("过期草稿在下次读图时回滚并记 diagram_recovered", async () => {
+    const item = seed("过期草稿回滚");
+    const database = new TutorDatabase(fx.repoDir);
+    try {
+      writeDraftStructure(database, item, { ...item.body, nodes: [] }, "改名 过期", "thread-expired");
+      const pending = database.diagrams.pendingForDiagram(fx.repositoryId, item.id)!;
+      database.diagrams.putPending({ ...pending, updatedAt: Date.now() - DIAGRAM_PENDING_TTL_MS - 1_000 });
+    } finally {
+      database.close();
+    }
+    const fetched = await read(item.id);
+    expect(fetched.diagram.body, "过期草稿回滚到回合基线").toEqual(item.body);
+    expect(fx.lastEvent("diagram_recovered").payload).toMatchObject({ diagram: item.id, deleted: false, reason: "expired" });
+    const after = new TutorDatabase(fx.repoDir);
+    try {
+      expect(after.diagrams.pendingForDiagram(fx.repositoryId, item.id)).toBeUndefined();
+    } finally {
+      after.close();
+    }
+  });
 });
 describe("LLM 工作日志的账面一致性", () => {
   it("每次 provider 调用追加一行，threadId 与本文件用过的线程全等，失败只允许是中止", async () => {
     await fx.verifyLlmLog({ expectAborted: false, scenes: undefined });
   });
+
 });

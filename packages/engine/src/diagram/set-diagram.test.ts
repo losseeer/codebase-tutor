@@ -6,7 +6,7 @@ import type { Diagram, DiagramBody, JournalEventType, RepositoryAnalysis, Reposi
 
 import { TutorDatabase } from "../adapter/outbound/persistence/database.js";
 import { buildDiagram, DIAGRAM_VERSION_LIMIT, diagramId } from "@codebase-tutor/domain";
-import { applyStructure, diagramStoreFor, listDiagrams, readDiagram, restoreVersion } from "../adapter/outbound/persistence/diagrams.js";
+import { abandonExpiredPending, abandonPendingByThread, applyStructure, commitPendingDrafts, diagramStoreFor, DIAGRAM_PENDING_TTL_MS, listDiagrams, readDiagram, restoreVersion } from "../adapter/outbound/persistence/diagrams.js";
 import { applyDiagramEdit, diagramInventoryFor, diagramWarnings, parseDiagramEditArguments, type DiagramWriteContext } from "./set-diagram.js";
 
 /**
@@ -500,6 +500,106 @@ describe("parseDiagramEditArguments：白名单就是白名单", () => {
     const outcome = applyDiagramEdit(f.context, drawn.request!, "agent");
     expect(outcome.ok, outcome.text).toBe(true);
     expect(outcome.diagram!.body).toMatchObject({ groups: [], edges: [], nodes: [{ id: "n-api", ref: "file:src/api.ts" }] });
+    f.database.close();
+  });
+});
+
+
+describe("回合草稿：正常结束才提交一版", () => {
+  const draftContext = (context: DiagramWriteContext, owner = "thread-1"): DiagramWriteContext => ({ ...context, pendingOwner: owner });
+
+  it("同一回合多次改图不逐次落版；正常结束合并成一版", () => {
+    const f = fixture();
+    const base = seeded(f.context);
+    expect(base.versions).toHaveLength(1);
+    const draft = draftContext(f.context);
+    const first = applyDiagramEdit(draft, { diagram: "主线", edit: { action: "relabel", target: "n-core", label: "编排层" } }, "agent");
+    expect(first.ok, first.text).toBe(true);
+    const second = applyDiagramEdit(draft, { diagram: "主线", edit: { action: "add_node", node: moduleNode("n-db", "file:src/db.ts", "存储", 0, 400) } }, "agent");
+    expect(second.ok, second.text).toBe(true);
+
+    const working = readDiagram(f.database, REPO, base.id)!;
+    expect(working.versions, "草稿阶段版本数不变").toHaveLength(1);
+    expect(working.body.nodes.map((node) => node.label)).toContain("存储");
+
+    const committed = commitPendingDrafts(f.database, REPO, "thread-1");
+    expect(committed).toEqual([{ diagramId: base.id, name: "主线", committed: true }]);
+    const after = readDiagram(f.database, REPO, base.id)!;
+    expect(after.versions).toHaveLength(2);
+    expect(after.versions.at(-1)?.note).toBe("改名 编排层；加 存储");
+    expect(f.database.diagrams.pendingForDiagram(REPO, base.id)).toBeUndefined();
+    f.database.close();
+  });
+
+  it("净变化为 0 时不写空版本，只清掉草稿", () => {
+    const f = fixture();
+    const base = seeded(f.context);
+    const draft = draftContext(f.context);
+    expect(applyDiagramEdit(draft, { diagram: "主线", edit: { action: "relabel", target: "n-core", label: "临时名" } }, "agent").ok).toBe(true);
+    expect(applyDiagramEdit(draft, { diagram: "主线", edit: { action: "relabel", target: "n-core", label: "编排" } }, "agent").ok).toBe(true);
+    const committed = commitPendingDrafts(f.database, REPO, "thread-1");
+    expect(committed).toEqual([{ diagramId: base.id, name: "主线", committed: false }]);
+    expect(readDiagram(f.database, REPO, base.id)!.versions).toHaveLength(1);
+    expect(f.database.diagrams.pendingForDiagram(REPO, base.id)).toBeUndefined();
+    f.database.close();
+  });
+
+  it("放弃既有图的草稿：回滚到回合基线，不增版本", () => {
+    const f = fixture();
+    const base = seeded(f.context);
+    const draft = draftContext(f.context);
+    expect(applyDiagramEdit(draft, { diagram: "主线", edit: { action: "relabel", target: "n-core", label: "改坏" } }, "agent").ok).toBe(true);
+    const recovered = abandonPendingByThread(f.database, REPO, "thread-1");
+    expect(recovered).toEqual([{ diagramId: base.id, name: "主线", threadId: "thread-1", deleted: false }]);
+    const after = readDiagram(f.database, REPO, base.id)!;
+    expect(after.body.nodes.find((node) => node.id === "n-core")?.label).toBe("编排");
+    expect(after.versions).toHaveLength(1);
+    f.database.close();
+  });
+
+  it("回合内新建的图：正常结束记「agent 初版」，放弃则整张删除", () => {
+    const fresh = fixture();
+    const draft = draftContext(fresh.context);
+    const outcome = applyDiagramEdit(draft, { edit: { action: "draw", name: "新图", body: { groups: [], nodes: [moduleNode("n-api", "file:src/api.ts", "接口层", 0, 0)], edges: [] } } }, "agent");
+    expect(outcome.ok, outcome.text).toBe(true);
+    const id = outcome.diagram!.id;
+    expect(readDiagram(fresh.database, REPO, id)!.versions, "草稿阶段还没有第一版").toHaveLength(0);
+    expect(commitPendingDrafts(fresh.database, REPO, "thread-1")).toEqual([{ diagramId: id, name: "新图", committed: true }]);
+    expect(readDiagram(fresh.database, REPO, id)!.versions.at(-1)?.note).toBe("agent 初版");
+    fresh.database.close();
+
+    const discarded = fixture();
+    const draft2 = draftContext(discarded.context);
+    const drawn = applyDiagramEdit(draft2, { edit: { action: "draw", name: "待删图", body: { groups: [], nodes: [moduleNode("n-api", "file:src/api.ts", "接口层", 0, 0)], edges: [] } } }, "agent");
+    expect(drawn.ok, drawn.text).toBe(true);
+    const recovered = abandonPendingByThread(discarded.database, REPO, "thread-1");
+    expect(recovered[0]).toMatchObject({ deleted: true, name: "待删图" });
+    expect(listDiagrams(discarded.database, REPO).map((item) => item.name)).not.toContain("待删图");
+    discarded.database.close();
+  });
+
+  it("超过保留时长的草稿自动回滚并删除新建图", () => {
+    const f = fixture();
+    const base = seeded(f.context);
+    const draft = draftContext(f.context, "thread-old");
+    expect(applyDiagramEdit(draft, { diagram: "主线", edit: { action: "relabel", target: "n-core", label: "过期改动" } }, "agent").ok).toBe(true);
+    expect(applyDiagramEdit(draft, { edit: { action: "draw", name: "过期新图", body: { groups: [], nodes: [moduleNode("n-api", "file:src/api.ts", "接口层", 0, 0)], edges: [] } } }, "agent").ok).toBe(true);
+    const recovered = abandonExpiredPending(f.database, REPO, Date.now() + DIAGRAM_PENDING_TTL_MS + 1);
+    expect(recovered.map((item) => item.name).sort()).toEqual(["主线", "过期新图"].sort());
+    expect(readDiagram(f.database, REPO, base.id)!.body.nodes.find((node) => node.id === "n-core")?.label).toBe("编排");
+    expect(listDiagrams(f.database, REPO).map((item) => item.name)).not.toContain("过期新图");
+    f.database.close();
+  });
+
+  it("恢复版本会放弃草稿", () => {
+    const f = fixture();
+    const base = seeded(f.context);
+    const draft = draftContext(f.context);
+    expect(applyDiagramEdit(draft, { diagram: "主线", edit: { action: "relabel", target: "n-core", label: "草稿" } }, "agent").ok).toBe(true);
+    expect(f.context.store.pendingThread(base.id)).toBe("thread-1");
+    const restored = f.context.store.restore(readDiagram(f.database, REPO, base.id)!, 0);
+    expect(restored).toBeDefined();
+    expect(f.database.diagrams.pendingForDiagram(REPO, base.id)).toBeUndefined();
     f.database.close();
   });
 });

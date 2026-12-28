@@ -6,6 +6,7 @@ import type { JournalEvent } from "@codebase-tutor/domain";
 import { createRouteFixture, MAIN_FILE, OK_REPLY, TAIL, sseEvents, deltasOf, doneEvent, waitFor, type RouteFixture } from "../controller-test-kit.js";
 import { readMessages } from "../../../outbound/persistence/chat-store.js";
 import { TutorDatabase } from "../../../outbound/persistence/database.js";
+import { listDiagrams, readDiagram } from "../../../outbound/persistence/diagrams.js";
 
 /**
   架构全景与练习答疑的回合收尾，含外部能力面与出网清单。
@@ -517,4 +518,120 @@ describe("LLM 工作日志的账面一致性", () => {
   it("每次 provider 调用追加一行，threadId 与本文件用过的线程全等，失败只允许是中止", async () => {
     await fx.verifyLlmLog({ expectAborted: true, scenes: ["map.chat", "practice.chat"] });
   });
+});
+
+
+describe("图草稿：回合结束才提交版本", () => {
+  const drawArgs = JSON.stringify({ edit: { action: "draw", name: "回合图", body: { groups: [], nodes: [{ id: "n-main", kind: "module", label: "主流程", ref: `file:${MAIN_FILE}`, x: 0, y: 0 }], edges: [] } } });
+  const relabelArgs = JSON.stringify({ diagram: "回合图", edit: { action: "relabel", target: "n-main", label: "入口" } });
+
+  it("同一回合两次 set_diagram 只落一版，草稿在结束时清空", async () => {
+    fx.scripted = [`@@tool set_diagram ${drawArgs}`, `@@tool set_diagram ${relabelArgs}`, OK_REPLY];
+    const threadId = await fx.newThread("map", "草稿提交线程");
+    const response = await mapChat({ content: "画这张流程并改个名", threadId });
+    expect(response.statusCode).toBe(200);
+    const database = new TutorDatabase(fx.repoDir);
+    try {
+      const summary = listDiagrams(database, fx.repositoryId).find((item) => item.name === "回合图");
+      expect(summary, "回合内新建的图应留在图库").toBeDefined();
+      const diagram = readDiagram(database, fx.repositoryId, summary!.id)!;
+      expect(diagram.versions, "同一回合的两次写入合并成一版").toHaveLength(1);
+      expect(diagram.versions[0]!.note).toBe("agent 初版");
+      expect(diagram.body.nodes[0]!.label).toBe("入口");
+      expect(database.diagrams.pendingForDiagram(fx.repositoryId, summary!.id), "正常结束应清掉草稿").toBeUndefined();
+    } finally {
+      database.close();
+    }
+  });
+
+  it("主动停止留 aborted 草稿；下一轮新问题会回滚并广播恢复提示", async () => {
+    const discardArgs = JSON.stringify({ edit: { action: "draw", name: "中止草稿图", body: { groups: [], nodes: [{ id: "n-main", kind: "module", label: "主流程", ref: `file:${MAIN_FILE}`, x: 0, y: 0 }], edges: [] } } });
+    fx.scripted = [`@@tool set_diagram ${discardArgs}`, OK_REPLY];
+    const question = "画到一半就被停止的回合";
+    const threadId = await fx.newThread("map", "草稿放弃线程");
+    const turnId = "diagram-abort-turn";
+    fx.stopInside = { turnId, marker: question, atCall: 2, seen: 0 };
+    const aborted = await mapChat({ content: question, threadId, turnId });
+    fx.stopInside = undefined;
+    expect(aborted.statusCode).toBe(200);
+    expect(sseEvents(aborted.payload).some((event) => event.type === "aborted")).toBe(true);
+    let database = new TutorDatabase(fx.repoDir);
+    try {
+      const drafts = database.diagrams.pendingByThread(fx.repositoryId, threadId);
+      expect(drafts, "中止后草稿还在，供恢复/回滚").toHaveLength(1);
+      expect(readDiagram(database, fx.repositoryId, drafts[0]!.diagramId)?.versions, "中止不落版").toHaveLength(0);
+    } finally {
+      database.close();
+    }
+
+    // 发新问题（不续跑）：旧草稿按放弃回滚，新建的图整张删除并提示。
+    fx.scripted = [OK_REPLY];
+    const next = await mapChat({ content: "换个问题", threadId });
+    expect(next.statusCode).toBe(200);
+    const recovered = fx.lastEvent("diagram_recovered");
+    expect(recovered.payload).toMatchObject({ deleted: true, reason: "abandoned" });
+    database = new TutorDatabase(fx.repoDir);
+    try {
+      expect(database.diagrams.pendingByThread(fx.repositoryId, threadId)).toHaveLength(0);
+      expect(listDiagrams(database, fx.repositoryId).map((item) => item.name)).not.toContain("中止草稿图");
+    } finally {
+      database.close();
+    }
+  });
+});
+
+
+describe("删除会话清理图草稿", () => {
+  it("删线程会放弃未落版草稿：新建的图整张删掉并记 diagram_recovered", async () => {
+    const drawArgs = JSON.stringify({ edit: { action: "draw", name: "删线程草稿图", body: { groups: [], nodes: [{ id: "n-main", kind: "module", label: "主流程", ref: `file:${MAIN_FILE}`, x: 0, y: 0 }], edges: [] } } });
+    fx.scripted = [`@@tool set_diagram ${drawArgs}`, OK_REPLY];
+    const question = "写到一半就被停止并删线程";
+    const threadId = await fx.newThread("map", "删线程草稿");
+    const turnId = "diagram-thread-delete";
+    fx.stopInside = { turnId, marker: question, atCall: 2, seen: 0 };
+    const response = await mapChat({ content: question, threadId, turnId });
+    fx.stopInside = undefined;
+    expect(sseEvents(response.payload).some((event) => event.type === "aborted")).toBe(true);
+    const deleted = await fx.app.inject({ method: "DELETE", url: `/api/threads/${threadId}` });
+    expect(deleted.statusCode).toBe(200);
+    expect(fx.lastEvent("diagram_recovered").payload).toMatchObject({ deleted: true, reason: "thread_deleted" });
+    const database = new TutorDatabase(fx.repoDir);
+    try {
+      expect(database.diagrams.pendingByThread(fx.repositoryId, threadId)).toHaveLength(0);
+      expect(listDiagrams(database, fx.repositoryId).map((item) => item.name)).not.toContain("删线程草稿图");
+    } finally {
+      database.close();
+    }
+  });
+
+
+  it("删除消息会放弃草稿并清掉该线程的检查点", async () => {
+    const drawArgs = JSON.stringify({ edit: { action: "draw", name: "删消息草稿图", body: { groups: [], nodes: [{ id: "n-main", kind: "module", label: "主流程", ref: `file:${MAIN_FILE}`, x: 0, y: 0 }], edges: [] } } });
+    fx.scripted = [`@@tool set_diagram ${drawArgs}`, OK_REPLY];
+    const question = "写到一半被停止后删消息";
+    const threadId = await fx.newThread("map", "删消息草稿");
+    const turnId = "diagram-message-delete";
+    fx.stopInside = { turnId, marker: question, atCall: 2, seen: 0 };
+    const response = await mapChat({ content: question, threadId, turnId });
+    fx.stopInside = undefined;
+    expect(sseEvents(response.payload).some((event) => event.type === "aborted")).toBe(true);
+    const seedDb = new TutorDatabase(fx.repoDir);
+    try {
+      seedDb.checkpoints.save({ threadId, scene: "map.chat", round: 99, inputHash: "probe-hash", payload: { rounds: 99 } });
+    } finally {
+      seedDb.close();
+    }
+    const deleted = await fx.app.inject({ method: "DELETE", url: `/api/threads/${threadId}/messages/tmp-local-id` });
+    expect(deleted.statusCode).toBe(200);
+    expect(fx.lastEvent("diagram_recovered").payload).toMatchObject({ deleted: true, reason: "message_deleted" });
+    const database = new TutorDatabase(fx.repoDir);
+    try {
+      expect(database.diagrams.pendingByThread(fx.repositoryId, threadId)).toHaveLength(0);
+      expect(database.checkpoints.latest(threadId, "map.chat", "probe-hash"), "线程级检查点已清").toBeUndefined();
+      expect(listDiagrams(database, fx.repositoryId).map((item) => item.name)).not.toContain("删消息草稿图");
+    } finally {
+      database.close();
+    }
+  });
+
 });

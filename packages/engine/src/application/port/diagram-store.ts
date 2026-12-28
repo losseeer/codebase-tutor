@@ -10,8 +10,14 @@ export interface DiagramStore {
   uniqueName(wanted: string): string;
   /** 一次写入完整的一张图（第一版）；空白图不存第一版。 */
   insert(diagram: Diagram): Diagram;
-  /** 一批结构改动：写正文并自动存一版；`note` 记录本次改动。 */
+  /** 单次结构改动：写正文并立即存一版；`note` 记录本次改动。 */
   applyStructure(diagram: Diagram, body: DiagramBody, note: string): Diagram;
+  /** 回合内结构改动：写工作体并挂到草稿上，正常结束时才提交成一版。 */
+  writeDraft(diagram: Diagram, body: DiagramBody, note: string, threadId: string): Diagram;
+  /** 回合内新建图：写入图库但先挂草稿，放弃时整张删除。 */
+  insertDraft(diagram: Diagram, note: string, threadId: string): Diagram;
+  /** 该图所属草稿的线程 id；无草稿返回 undefined。 */
+  pendingThread(diagramId: string): string | undefined;
   /** 新建一张空白图；名字撞了按图库规则加序号。 */
   createBlank(name?: string): Diagram;
   /** 改名不存版本；返回 `undefined` 表示名字未变或为空。 */

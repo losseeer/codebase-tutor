@@ -38,7 +38,11 @@ export function factsToolFor(repository: ImportedRepository, database: TutorData
 /** 本轮的改图工具面；`openDiagramId` 是 `edit.diagram` 省略时的落点，认不出就拒。 */
 export function setDiagramToolFor(repository: ImportedRepository, database: TutorDatabase, sessionId?: string, openDiagramId?: string, onWrite?: (diagram: { id: string; name: string }) => void): SetDiagramToolContext {
   // 画布打开的图同时作为 draw 省略 diagram 时的落点
-  const context = () => ({ ...diagramWriteContextFor(repository, database, sessionId), ...(openDiagramId ? { openDiagramId } : {}) });
+  const context = () => ({
+    ...diagramWriteContextFor(repository, database, sessionId),
+    ...(openDiagramId ? { openDiagramId } : {}),
+    pendingOwner: sessionId ?? ""
+  });
   return {
     inventory: diagramInventoryFor(context(), openDiagramId),
     apply: (argumentsJson: string) => {

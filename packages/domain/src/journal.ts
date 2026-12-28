@@ -66,7 +66,9 @@ export type JournalEventType =
   /** 图被删：diagram + name + versions。 */
   | "diagram_deleted"
   /** 恢复到某版：diagram + to + note；恢复本身又追加一版。 */
-  | "diagram_restored";
+  | "diagram_restored"
+  /** 未提交的图草稿过期或被放弃而回滚/删除：diagram + name + deleted + reason(expired|abandoned|message_deleted|thread_deleted)。 */
+  | "diagram_recovered";
 
 /** 写入权分表：引擎事件由引擎写，界面接口只认 `UI_JOURNAL_EVENTS`——`file_read`/`code_egress`/`token_usage` 是审计证据，不能让被审计方填账。 */
 export const ENGINE_JOURNAL_EVENTS = [
@@ -76,7 +78,7 @@ export const ENGINE_JOURNAL_EVENTS = [
   "turn_text", "model_call", "turn_invariant", "turn_asked", "loop_round", "turn_context", "turn_aborted", "exercise_run",
   "request_header", "context_injected",
   "session_created", "session_deleted", "code_egress",
-  "diagram_created", "diagram_edited", "diagram_renamed", "diagram_deleted", "diagram_restored",
+  "diagram_created", "diagram_edited", "diagram_renamed", "diagram_deleted", "diagram_restored", "diagram_recovered",
   "message_deleted",
 ] as const satisfies readonly JournalEventType[];
 

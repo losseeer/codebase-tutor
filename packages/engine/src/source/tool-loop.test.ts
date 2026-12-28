@@ -674,15 +674,15 @@ describe("回合检查点与预算闸门", () => {
     expect(tracker.cleared(), "残局就是给人续的，清了等于白死一次").toBe(0);
   });
 
-  it("用户主动停止不留残局：那一轮按作废收尾", async () => {
+  it("用户主动停止保留 aborted 检查点：留作恢复/回滚依据，但不自动续跑", async () => {
     const tracker = fakeChannel();
     const controller = new AbortController();
     controller.abort();
     const { provider } = scriptedProvider([readCall("c1", "read-file.ts"), { text: "不该出现。", finishReason: "stop" }]);
     await expect(runLoop({ provider, repoPath, system: "s", user: "u", maxTokens: 100, temperature: 0, maxRounds: 1, signal: controller.signal, checkpoint: tracker.channel }))
       .rejects.toBeInstanceOf(LlmAbortedError);
-    expect(tracker.saved(), "中止不留残局：替他续跑是违背他的意图").toEqual([]);
-    expect(tracker.cleared()).toBe(1);
+    expect(tracker.saved()).toEqual([{ round: 0, stoppedReason: "aborted" }]);
+    expect(tracker.cleared(), "自动续跑的判断在 latest()，不靠这里清掉").toBe(0);
   });
 
   it("每轮开火前查预算：到线就不再执行工具，收尾那句说的是预算不是读文件上限", async () => {

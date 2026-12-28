@@ -188,8 +188,18 @@ export function DiagramPage({ workspace, chat: t, visible, onQuickPrompt }: { wo
   useEffect(() => {
     const controller = new AbortController();
     subscribeServerEvents((event) => {
-      if (event.type !== "diagram_updated") return;
       if (event.payload.repositoryId !== repositoryId) return;
+      if (event.type === "diagram_recovered") {
+        if (typeof event.payload.message === "string") showToast(event.payload.message);
+        const deleted = Array.isArray(event.payload.deletedIds) ? event.payload.deletedIds : [];
+        refreshGallery();
+        if (Array.isArray(event.payload.diagramIds) && event.payload.diagramIds.includes(openIdRef.current)) {
+          if (deleted.includes(openIdRef.current)) { setOpenId(null); setDiagram(null); }
+          else setDiagramNonce((value) => value + 1);
+        }
+        return;
+      }
+      if (event.type !== "diagram_updated") return;
       refreshGallery();
       const changedId = typeof event.payload.diagramId === "string" ? event.payload.diagramId : null;
       if (!changedId) return;
@@ -357,6 +367,7 @@ export function DiagramPage({ workspace, chat: t, visible, onQuickPrompt }: { wo
   }, []);
 
   const restoreVersion = useCallback((index: number): void => {
+    if (t.sending) return;
     const diagramId = diagramIdForGeometry.current;
     if (!diagramId) return;
     void (async () => {
@@ -512,6 +523,7 @@ export function DiagramPage({ workspace, chat: t, visible, onQuickPrompt }: { wo
           error={listError || diagramError}
           fitNonce={fitNonce}
           versionsSignal={versionsSignal}
+          restoreDisabled={t.sending}
           onQuickPrompt={quickPrompt}
           onRename={(name) => { if (diagram) renameDiagram(diagram.id, name); }}
           onRestore={restoreVersion}

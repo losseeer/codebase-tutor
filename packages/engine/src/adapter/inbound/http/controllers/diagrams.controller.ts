@@ -13,6 +13,7 @@ const rejected = (reply: FastifyReply, failure: DiagramFailure): FastifyReply =>
     case "name-unchanged": return reply.code(400).send({ error: `这张图已经叫「${failure.name}」了：收完空白一个字都没变，所以这一笔不写`, reason: "name_unchanged" });
     case "name-empty": return reply.code(400).send({ error: "图名收完空白就没了：至少留一个字（图库与 agent 都靠名字认图）", reason: "name_empty" });
     case "version-missing": return reply.code(400).send({ error: `这张图没有第 ${failure.index} 版：现在一共 ${failure.total} 版（下标 0 起）`, reason: "version_missing" });
+    case "turn-running": return reply.code(409).send({ error: "回合进行中，暂不能恢复版本；请等这一轮结束或先停止生成。", reason: "turn_running" });
   }
 };
 

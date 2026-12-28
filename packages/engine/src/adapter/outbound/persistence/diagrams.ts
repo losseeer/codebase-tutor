@@ -100,6 +100,118 @@ export function insertDrawnDiagram(database: TutorDatabase, diagram: Diagram): D
   return applyStructure(database, diagram, diagram.body, "agent 初版");
 }
 
+/** 回合冲草稿的保留时长：与回合检查点一致（6 小时）；过期即回滚。 */
+export const DIAGRAM_PENDING_TTL_MS = 6 * 60 * 60 * 1000;
+
+export interface DraftRollback {
+  diagramId: string;
+  name: string;
+  threadId: string;
+  deleted: boolean;
+}
+
+function pendingNotes(notesJson: string): string[] {
+  try {
+    const parsed = JSON.parse(notesJson) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function noteSummary(notes: readonly string[]): string {
+  const unique = [...new Set(notes.filter((note) => note.trim()))];
+  const joined = unique.join("；") || "agent 修改";
+  return joined.slice(0, 120);
+}
+
+/** 回合内改图：写工作体并记录草稿；第一次改动时把改前 body 记为基线。 */
+export function writeDraftStructure(database: TutorDatabase, diagram: Diagram, body: DiagramBody, note: string, threadId: string): Diagram {
+  const at = Date.now();
+  const existing = database.diagrams.pendingForDiagram(diagram.repositoryId, diagram.id);
+  database.diagrams.putPending({
+    repositoryId: diagram.repositoryId,
+    diagramId: diagram.id,
+    threadId: existing?.threadId ?? threadId,
+    baselineJson: existing ? existing.baselineJson : JSON.stringify(diagram.body),
+    notesJson: JSON.stringify([...pendingNotes(existing?.notesJson ?? "[]"), note].slice(-40)),
+    startedAt: existing?.startedAt ?? at,
+    updatedAt: at
+  });
+  const next: Diagram = { ...diagram, body: clone(body), updatedAt: new Date(at).toISOString() };
+  put(database, next);
+  return next;
+}
+
+/** 回合内新建图：先写图库并挂空基线草稿，正常结束才落 "agent 初版"，放弃时删图。 */
+export function insertDraftDiagram(database: TutorDatabase, diagram: Diagram, note: string, threadId: string): Diagram {
+  const at = Date.now();
+  const next: Diagram = { ...diagram, body: clone(diagram.body), updatedAt: new Date(at).toISOString() };
+  put(database, next);
+  database.diagrams.putPending({
+    repositoryId: diagram.repositoryId,
+    diagramId: diagram.id,
+    threadId,
+    baselineJson: null,
+    notesJson: JSON.stringify([note]),
+    startedAt: at,
+    updatedAt: at
+  });
+  return next;
+}
+
+function rollbackPendingRow(database: TutorDatabase, row: { repositoryId: string; diagramId: string; threadId: string; baselineJson: string | null }): DraftRollback {
+  database.diagrams.removePending(row.repositoryId, row.diagramId);
+  const diagram = readDiagram(database, row.repositoryId, row.diagramId);
+  if (!diagram) return { diagramId: row.diagramId, name: "", threadId: row.threadId, deleted: true };
+  if (row.baselineJson === null) {
+    database.diagrams.remove(row.repositoryId, row.diagramId);
+    return { diagramId: row.diagramId, name: diagram.name, threadId: row.threadId, deleted: true };
+  }
+  const baseline = JSON.parse(row.baselineJson) as DiagramBody;
+  put(database, { ...diagram, body: clone(baseline), updatedAt: new Date().toISOString() });
+  return { diagramId: row.diagramId, name: diagram.name, threadId: row.threadId, deleted: false };
+}
+
+/** 回合正常结束：把该线程名下所有草稿各提交成一版；无净变化的草稿直接清掉。 */
+export function commitPendingDrafts(database: TutorDatabase, repositoryId: string, threadId: string): { diagramId: string; name: string; committed: boolean }[] {
+  const out: { diagramId: string; name: string; committed: boolean }[] = [];
+  for (const row of database.diagrams.pendingByThread(repositoryId, threadId)) {
+    database.diagrams.removePending(repositoryId, row.diagramId);
+    const diagram = readDiagram(database, repositoryId, row.diagramId);
+    if (!diagram) continue;
+    const at = new Date().toISOString();
+    const baseline = row.baselineJson === null ? null : (JSON.parse(row.baselineJson) as DiagramBody);
+    const changed = baseline === null || JSON.stringify(baseline) !== JSON.stringify(diagram.body);
+    if (!changed) {
+      out.push({ diagramId: row.diagramId, name: diagram.name, committed: false });
+      continue;
+    }
+    const note = baseline === null ? "agent 初版" : noteSummary(pendingNotes(row.notesJson));
+    const versions = [...diagram.versions, { at, note, body: clone(diagram.body) }].slice(-DIAGRAM_VERSION_LIMIT);
+    put(database, { ...diagram, versions, updatedAt: at });
+    out.push({ diagramId: row.diagramId, name: diagram.name, committed: true });
+  }
+  return out;
+}
+
+/** 放弃该线程的全部草稿：已有图回滚到基线，本轮新建的图删除。 */
+export function abandonPendingByThread(database: TutorDatabase, repositoryId: string, threadId: string): DraftRollback[] {
+  return database.diagrams.pendingByThread(repositoryId, threadId).map((row) => rollbackPendingRow(database, row));
+}
+
+/** 清掉所有超过保留时长的草稿并回滚。 */
+export function abandonExpiredPending(database: TutorDatabase, repositoryId: string, now = Date.now()): DraftRollback[] {
+  return database.diagrams.pendingByRepository(repositoryId)
+    .filter((row) => row.updatedAt + DIAGRAM_PENDING_TTL_MS <= now)
+    .map((row) => rollbackPendingRow(database, row));
+}
+
+/** 图被删除或恢复版本时丢弃其上草稿。 */
+export function dropPendingForDiagram(database: TutorDatabase, repositoryId: string, diagramId: string): void {
+  database.diagrams.removePending(repositoryId, diagramId);
+}
+
 /** 改名不动结构，不存版本；名字未变或为空返回 `undefined`。 */
 export function renameDiagram(database: TutorDatabase, diagram: Diagram, name: string): Diagram | undefined {
   const next = normalizeDiagramName(name);
@@ -135,6 +247,8 @@ export function saveGeometry(database: TutorDatabase, diagram: Diagram, position
 export function restoreVersion(database: TutorDatabase, diagram: Diagram, index: number): Diagram | undefined {
   const version = diagram.versions[index];
   if (!version) return undefined;
+  // 恢复版本等于放弃未提交的回合草稿。
+  database.diagrams.removePending(diagram.repositoryId, diagram.id);
   // 版本是结构快照：回滚不改结构，只把当前内容指回已有的一版，不再追加条目——追加会挤掉上限。
   if (JSON.stringify(version.body) === JSON.stringify(diagram.body)) return diagram;
   const next: Diagram = { ...diagram, body: clone(version.body), updatedAt: new Date().toISOString() };
@@ -143,6 +257,7 @@ export function restoreVersion(database: TutorDatabase, diagram: Diagram, index:
 }
 
 export function deleteDiagram(database: TutorDatabase, diagram: Diagram): void {
+  database.diagrams.removePending(diagram.repositoryId, diagram.id);
   database.diagrams.remove(diagram.repositoryId, diagram.id);
 }
 
@@ -154,6 +269,9 @@ export function diagramStoreFor(database: TutorDatabase, repositoryId: string) {
     uniqueName: (wanted: string) => uniqueDiagramName(database, repositoryId, wanted),
     insert: (diagram: Diagram) => insertDrawnDiagram(database, diagram),
     applyStructure: (diagram: Diagram, body: DiagramBody, note: string) => applyStructure(database, diagram, body, note),
+    writeDraft: (diagram: Diagram, body: DiagramBody, note: string, threadId: string) => writeDraftStructure(database, diagram, body, note, threadId),
+    insertDraft: (diagram: Diagram, note: string, threadId: string) => insertDraftDiagram(database, diagram, note, threadId),
+    pendingThread: (diagramId: string) => database.diagrams.pendingForDiagram(repositoryId, diagramId)?.threadId,
     createBlank: (name?: string) => createBlankDiagram(database, repositoryId, name),
     rename: (diagram: Diagram, name: string) => renameDiagram(database, diagram, name),
     saveGeometry: (diagram: Diagram, positions: readonly { id: string; x: number; y: number }[], groupPositions?: readonly { id: string; x: number; y: number }[]) => saveGeometry(database, diagram, [...positions], groupPositions ? [...groupPositions] : []),

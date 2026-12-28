@@ -90,6 +90,18 @@ export const DATABASE_SCHEMA_SQL = `
         updated_at INTEGER NOT NULL,
         PRIMARY KEY(thread_id, scene, round)
       );
+      -- 回合内的图草稿：正常结束才提交成一版；过期或放弃时回滚到 baseline_json（为空表示本轮新建的图，放弃即删除）。
+      CREATE TABLE IF NOT EXISTS diagram_pending (
+        repository_id TEXT NOT NULL,
+        diagram_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        baseline_json TEXT,
+        notes_json TEXT NOT NULL,
+        started_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY(repository_id, diagram_id)
+      );
+      CREATE INDEX IF NOT EXISTS diagram_pending_thread ON diagram_pending(thread_id);
       CREATE INDEX IF NOT EXISTS chat_message_session ON chat_message(session_id, created_at);
       CREATE INDEX IF NOT EXISTS chat_session_repo ON chat_session(repository_id, scope, deleted_at);
 `;

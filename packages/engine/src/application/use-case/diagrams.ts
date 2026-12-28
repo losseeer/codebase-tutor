@@ -1,4 +1,6 @@
 import { broadcast } from "../../events.js";
+import { hasActiveTurn } from "../runtime/turn-registry.js";
+import { clearThreadCheckpointsForRepository, settleExpiredDraftsForRepository } from "../../infrastructure/diagram-drafts.js";
 import { diagramFilesByNode, diagramWarnings } from "../../diagram/set-diagram.js";
 import { withDiagramContext } from "../../infrastructure/diagram-context.js";
 import { normalizeDiagramName, type Diagram, type DiagramSummary } from "@codebase-tutor/domain";
@@ -17,11 +19,23 @@ export type DiagramFailure =
   | { kind: "name-taken"; name: string }
   | { kind: "name-unchanged"; name: string }
   | { kind: "name-empty" }
-  | { kind: "version-missing"; index: number; total: number };
+  | { kind: "version-missing"; index: number; total: number }
+  | { kind: "turn-running" };
 
 export type DiagramResult<T> = { ok: true; value: T } | { ok: false; failure: DiagramFailure };
 
 const missing: DiagramResult<never> = { ok: false, failure: { kind: "repository-missing" } };
+
+type Repository = NonNullable<ReturnType<typeof repositoryOr404>>;
+
+/** 过期草稿先回滚并提示；在读图/列表/几何落盘等入口顺手结算。 */
+function settleExpired(repository: Repository): void {
+  settleExpiredDraftsForRepository(repository.path, repository.index.repositoryId, repository.audit);
+}
+
+function clearThreadCheckpoints(repository: Repository, threadId: string | undefined): void {
+  if (threadId) clearThreadCheckpointsForRepository(repository.path, threadId);
+}
 
 // pin/unpin 与写上下文装配在 `infrastructure/diagram-context.ts`；这一层只认 `context.store`。
 
@@ -29,6 +43,7 @@ const missing: DiagramResult<never> = { ok: false, failure: { kind: "repository-
 export function listDiagramsUseCase(repositoryId: string): DiagramResult<{ diagrams: DiagramSummary[] }> {
   const repository = repositoryOr404(repositoryId);
   if (!repository) return missing;
+  settleExpired(repository);
   return { ok: true, value: { diagrams: withDiagramContext(repository, (context) => context.store.list()) } };
 }
 
@@ -50,6 +65,7 @@ export function createDiagramUseCase(repositoryId: string, name?: string): Diagr
 export function readDiagramUseCase(repositoryId: string, diagramId: string): DiagramResult<{ diagram: Diagram; warnings: ReturnType<typeof diagramWarnings>; filesByNode: ReturnType<typeof diagramFilesByNode> }> {
   const repository = repositoryOr404(repositoryId);
   if (!repository) return missing;
+  settleExpired(repository);
   return withDiagramContext(repository, (context) => {
     const diagram = context.store.read(diagramId);
     if (!diagram) return { ok: false, failure: { kind: "diagram-missing" } } as const;
@@ -94,6 +110,7 @@ export function deleteDiagramUseCase(repositoryId: string, diagramId: string): D
 export function saveGeometryUseCase(repositoryId: string, diagramId: string, positions: DiagramPosition[], groupPositions: DiagramPosition[] = []): DiagramResult<{ diagram: Diagram }> {
   const repository = repositoryOr404(repositoryId);
   if (!repository) return missing;
+  settleExpired(repository);
   return withDiagramContext(repository, (context) => {
     const diagram = context.store.read(diagramId);
     if (!diagram) return { ok: false, failure: { kind: "diagram-missing" } } as const;
@@ -105,11 +122,15 @@ export function saveGeometryUseCase(repositoryId: string, diagramId: string, pos
 export function restoreDiagramUseCase(repositoryId: string, diagramId: string, index: number): DiagramResult<{ diagram: Diagram }> {
   const repository = repositoryOr404(repositoryId);
   if (!repository) return missing;
+  if (hasActiveTurn(repository.index.repositoryId, "map_chat")) return { ok: false, failure: { kind: "turn-running" } };
+  settleExpired(repository);
   return withDiagramContext(repository, (context) => {
     const diagram = context.store.read(diagramId);
     if (!diagram) return { ok: false, failure: { kind: "diagram-missing" } } as const;
+    const pendingThreadId = context.store.pendingThread(diagram.id);
     const restored = context.store.restore(diagram, index);
     if (!restored) return { ok: false, failure: { kind: "version-missing", index, total: diagram.versions.length } } as const;
+    clearThreadCheckpoints(repository, pendingThreadId);
     repository.audit.append("diagram_restored", { diagram: restored.id, to: index, note: diagram.versions[index]?.note ?? "" });
     broadcast({ type: "diagram_updated", payload: { repositoryId: repository.index.repositoryId, diagramId: restored.id, action: "restored" } });
     return { ok: true, value: { diagram: restored } } as const;

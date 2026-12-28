@@ -10,9 +10,9 @@ export class CheckpointRepository {
       .run(input.threadId, input.scene, input.round, input.inputHash, input.promptHash ?? null, input.stoppedReason ?? null, input.pendingToolCallId ?? null, JSON.stringify(input.payload), Date.now());
   }
 
-  /** 该线程最近一轮；`inputHash` 不合或 `await_user` 档返回 `undefined`。 */
+  /** 该线程最近一轮；`inputHash` 不合、`await_user` 或 `aborted` 档返回 `undefined`。 */
   latest<T>(threadId: string, scene: string, inputHash: string): { round: number; stoppedReason?: string; payload: T } | undefined {
-    const row = this.db.prepare("SELECT round, stopped_reason, payload, input_hash FROM turn_checkpoint WHERE thread_id = ? AND scene = ? AND COALESCE(stopped_reason, '') <> 'await_user' ORDER BY round DESC LIMIT 1")
+    const row = this.db.prepare("SELECT round, stopped_reason, payload, input_hash FROM turn_checkpoint WHERE thread_id = ? AND scene = ? AND COALESCE(stopped_reason, '') NOT IN ('await_user', 'aborted') ORDER BY round DESC LIMIT 1")
       .get(threadId, scene) as { round: number; stopped_reason: string | null; payload: string; input_hash: string } | undefined;
     if (!row || row.input_hash !== inputHash) return undefined;
     return { round: row.round, ...(row.stopped_reason ? { stoppedReason: row.stopped_reason } : {}), payload: JSON.parse(row.payload) as T };
@@ -44,6 +44,11 @@ export class CheckpointRepository {
 
   clear(threadId: string, scene: string): number {
     return this.db.prepare("DELETE FROM turn_checkpoint WHERE thread_id = ? AND scene = ?").run(threadId, scene).changes;
+  }
+
+  /** 删线程/删消息时清掉该线程所有场景的检查点。 */
+  clearThread(threadId: string): number {
+    return this.db.prepare("DELETE FROM turn_checkpoint WHERE thread_id = ?").run(threadId).changes;
   }
 
   /** 按 TTL 删除过期检查点。 */

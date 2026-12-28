@@ -1,6 +1,7 @@
 import { isChatScope, type ChatThread, type ChatThreadMessage } from "@codebase-tutor/contract";
 import { importer, repositoryOr404 } from "../../infrastructure/composition-root.js";
 import { locateThread, threadJournalPayload } from "../orchestration/threads.js";
+import { clearThreadAndAbandonDrafts } from "../../infrastructure/diagram-drafts.js";
 
 /**
   会话线程的用例：清单、新建、读正文、改名、软删；状态码与响应形状在传输层。
@@ -84,10 +85,13 @@ export function deleteMessageUseCase(threadId: string, messageId: string, text?:
     if (match) deleted = store.deleteMessage(located.thread.id, match.id);
   }
   // 中断轮没有消息行，也留一条事件供轨迹清掉「提前结束」
-  importer.audit(located.repositoryPath, located.repositoryId).append("message_deleted", {
+  const audit = importer.audit(located.repositoryPath, located.repositoryId);
+  audit.append("message_deleted", {
     thread_id: located.thread.id,
     message_ids: (deleted?.deleted ?? []).join(",")
   }, located.thread.id);
+  // 删除该轮对话等于放弃未落版的图草稿：回滚并清掉检查点。
+  clearThreadAndAbandonDrafts(located.repositoryPath, located.repositoryId, located.thread.id, audit, "message_deleted");
   return { ok: true, value: { deleted: deleted?.deleted ?? [] } };
 }
 
@@ -95,6 +99,8 @@ export function deleteMessageUseCase(threadId: string, messageId: string, text?:
 export function deleteThreadUseCase(threadId: string): ThreadsResult<{ threadId: string }> {
   const located = locateThread(threadId);
   if (!located || !importer.chatStore(located.repositoryPath).softDeleteThread(located.thread.id)) return fail("thread-missing");
-  importer.audit(located.repositoryPath, located.repositoryId).append("session_deleted", threadJournalPayload(located.thread, "user_deleted"), located.thread.id);
+  const audit = importer.audit(located.repositoryPath, located.repositoryId);
+  audit.append("session_deleted", threadJournalPayload(located.thread, "user_deleted"), located.thread.id);
+  clearThreadAndAbandonDrafts(located.repositoryPath, located.repositoryId, located.thread.id, audit, "thread_deleted");
   return { ok: true, value: { threadId: located.thread.id } };
 }

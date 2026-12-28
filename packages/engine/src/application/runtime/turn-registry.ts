@@ -19,6 +19,7 @@ interface ActiveTurn {
   controller: AbortController;
   scene: TurnScene;
   startedAt: number;
+  repositoryId?: string;
 }
 
 const active = new Map<string, ActiveTurn>();
@@ -29,17 +30,25 @@ export function sanitizeTurnId(value: unknown): string | undefined {
   return /^[A-Za-z0-9_-]{8,64}$/.test(trimmed) ? trimmed : undefined;
 }
 
-export function beginTurn(turnId: unknown, scene: TurnScene): TurnHandle {
+export function beginTurn(turnId: unknown, scene: TurnScene, repositoryId?: string): TurnHandle {
   const id = sanitizeTurnId(turnId);
   // 撞号时不覆盖既有登记
   if (!id || active.has(id)) return { ...(id ? { turnId: id } : {}), dispose: () => undefined };
-  const turn: ActiveTurn = { controller: new AbortController(), scene, startedAt: Date.now() };
+  const turn: ActiveTurn = { controller: new AbortController(), scene, startedAt: Date.now(), ...(repositoryId ? { repositoryId } : {}) };
   active.set(id, turn);
   return {
     turnId: id,
     signal: turn.controller.signal,
     dispose: () => { if (active.get(id) === turn) active.delete(id); }
   };
+}
+
+/** 该仓库当前是否有指定场景的在途回合（例如回合进行中禁止恢复版本）。 */
+export function hasActiveTurn(repositoryId: string, scene?: TurnScene): boolean {
+  for (const turn of active.values()) {
+    if (turn.repositoryId === repositoryId && (scene === undefined || turn.scene === scene)) return true;
+  }
+  return false;
 }
 
 export type AbortResult = { aborted: false; reason: "not_found" } | { aborted: true; scene: TurnScene; waitedMs: number; turnId: string };

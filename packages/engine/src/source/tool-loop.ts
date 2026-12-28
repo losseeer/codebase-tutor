@@ -424,6 +424,8 @@ export async function completeWithReadTool(input: ReadToolLoopInput): Promise<Re
     input.checkpoint?.save(inputHash, snapshot(), "await_user", { promptHash, pendingToolCallId: asked.toolCallId });
   } else if (interrupted) {
     input.checkpoint?.save(inputHash, snapshot(), "interrupted");
+  } else if (input.signal?.aborted) {
+    input.checkpoint?.save(inputHash, snapshot(), "aborted");
   } else {
     input.checkpoint?.clear();
   }
@@ -432,7 +434,7 @@ export async function completeWithReadTool(input: ReadToolLoopInput): Promise<Re
   } catch (error) {
     attachToolLoopAudits(error, audits());
     if (isLlmAborted(error)) {
-      input.checkpoint?.clear();
+      input.checkpoint?.save(inputHash, snapshot(), "aborted");
     } else {
       input.checkpoint?.save(inputHash, snapshot(), "error");
     }

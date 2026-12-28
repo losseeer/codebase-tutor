@@ -44,7 +44,7 @@ export interface DragCommit {
 
 const QUICK_PROMPTS = ["画一张架构分层图", "画登录流程", "把模块依赖画出来"] as const;
 
-export function DiagramCanvas({ diagram, warnings, saveState, saveError, loading, error, fitNonce, versionsSignal, onQuickPrompt, onRename, onRestore, onNodeMove, onSelect, drawer }: {
+export function DiagramCanvas({ diagram, warnings, saveState, saveError, loading, error, fitNonce, versionsSignal, restoreDisabled, onQuickPrompt, onRename, onRestore, onNodeMove, onSelect, drawer }: {
   diagram: Diagram | null;
   warnings: DiagramWarning[];
   saveState: SaveState;
@@ -55,6 +55,8 @@ export function DiagramCanvas({ diagram, warnings, saveState, saveError, loading
   fitNonce: number;
   /** 弹版本菜单的信号：图取回后才弹。 */
   versionsSignal: number;
+  /** 回合进行中禁止恢复版本。 */
+  restoreDisabled?: boolean;
   onQuickPrompt?: (text: string) => void;
   onRename: (name: string) => void;
   onRestore: (index: number) => void;
@@ -354,8 +356,9 @@ export function DiagramCanvas({ diagram, warnings, saveState, saveError, loading
     return {
       key: version.at ?? String(index),
       label: <><b className="mono">{versionTime(version.at)}</b>{` · ${version.note}`}{current ? "（当前）" : ""}</>,
-      title: current ? "就是现在这一版；恢复它不会多记一版" : `恢复到 ${versionTime(version.at)} 这一版（内容变了才存一版，历史不截断）`,
-      onSelect: () => onRestore(index)
+      title: restoreDisabled ? "回合进行中，暂不能恢复版本" : current ? "就是现在这一版；恢复它不会多记一版" : `恢复到 ${versionTime(version.at)} 这一版（内容变了才存一版，历史不截断）`,
+      ...(restoreDisabled ? { disabled: true } : {}),
+      onSelect: () => { if (!restoreDisabled) onRestore(index); }
     };
   });
 

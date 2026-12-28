@@ -26,7 +26,7 @@ app.post<{ Params: { repositoryId: string }; Body: { content?: string; scopePath
   if (!provider) return reply;
   const diagramId = sanitizeDiagramId(request.body?.diagramId);
   const resumeAsk = sanitizeAskId(request.body?.resumeAsk);
-  const { send, turnHandle } = beginScopedStream(request, reply, "map_chat", request.body?.turnId);
+  const { send, turnHandle } = beginScopedStream(request, reply, "map_chat", request.body?.turnId, request.params.repositoryId);
   try {
     const outcome = await runMapChat(request.params.repositoryId, prepared.value, {
       ...(request.body?.scopePaths ? { scopePaths: sanitizeScopePaths(request.body.scopePaths) } : {}),
@@ -61,7 +61,7 @@ app.post<{ Params: { repositoryId: string }; Body: { content?: string; exerciseI
   if (!provider) return reply;
   const turn = loadPracticeExercise(request.params.repositoryId, checked.value);
   if (!turn.ok) return reject(reply, turn.failure);
-  const { send, turnHandle } = beginScopedStream(request, reply, "practice_chat", request.body?.turnId);
+  const { send, turnHandle } = beginScopedStream(request, reply, "practice_chat", request.body?.turnId, request.params.repositoryId);
   try {
     const outcome = await runPracticeChat(request.params.repositoryId, turn.value, provider, { send, ...(turnHandle.signal ? { signal: turnHandle.signal } : {}) });
     replayTypewriter(send, outcome.reply);

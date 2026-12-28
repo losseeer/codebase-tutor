@@ -38,6 +38,23 @@ describe("回合检查点通道", () => {
     expect(restored?.state.messages).toHaveLength(3);
   });
 
+  it("aborted 的检查点能读回，但不会自动续跑", () => {
+    const c = channel("t-aborted");
+    c.save(HASH, state(1, "首问"), "aborted");
+    expect(c.restore(HASH), "主动停止的那一轮不自动接上").toBeUndefined();
+    expect(withDatabase(repository, (database) => database.checkpoints.latest("t-aborted", "map.chat", HASH)), "latest 同样跳过 aborted").toBeUndefined();
+    expect(withDatabase(repository, (database) => database.checkpoints.stats().rows), "行还在，供结算/回滚使用").toBe(1);
+  });
+
+  it("按线程清理会删掉该线程所有场景的检查点", () => {
+    const map = channel("t-clear", "map.chat");
+    const teach = channel("t-clear", "teaching.turn");
+    map.save(HASH, state(1, "首问"));
+    teach.save(HASH, state(1, "首问"));
+    expect(withDatabase(repository, (database) => database.checkpoints.clearThread("t-clear"))).toBe(2);
+    expect(withDatabase(repository, (database) => database.checkpoints.stats().rows)).toBe(0);
+  });
+
   it("不是同一个问题就不续跑：inputHash 对不上时残局留着也不接", () => {
     const c = channel("t2");
     c.save(HASH, state(1, "首问"));
