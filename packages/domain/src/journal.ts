@@ -65,7 +65,7 @@ export type JournalEventType =
   | "diagram_renamed"
   /** 图被删：diagram + name + versions。 */
   | "diagram_deleted"
-  /** 恢复到某版：diagram + to + note；恢复本身又追加一版。 */
+  /** 恢复到某版：diagram + to + note；恢复不追加版本。 */
   | "diagram_restored"
   /** 未提交的图草稿过期或被放弃而回滚/删除：diagram + name + deleted + reason(expired|abandoned|message_deleted|thread_deleted)。 */
   | "diagram_recovered";

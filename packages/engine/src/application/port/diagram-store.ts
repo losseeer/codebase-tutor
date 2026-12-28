@@ -15,7 +15,7 @@ export interface DiagramStore {
   /** 回合内结构改动：写工作体并挂到草稿上，正常结束时才提交成一版。 */
   writeDraft(diagram: Diagram, body: DiagramBody, note: string, threadId: string): Diagram;
   /** 回合内新建图：写入图库但先挂草稿，放弃时整张删除。 */
-  insertDraft(diagram: Diagram, note: string, threadId: string): Diagram;
+  insertDraft(diagram: Diagram, threadId: string): Diagram;
   /** 该图所属草稿的线程 id；无草稿返回 undefined。 */
   pendingThread(diagramId: string): string | undefined;
   /** 新建一张空白图；名字撞了按图库规则加序号。 */
@@ -24,7 +24,7 @@ export interface DiagramStore {
   rename(diagram: Diagram, name: string): Diagram | undefined;
   /** 落盘几何；认不出的节点 id 跳过。 */
   saveGeometry(diagram: Diagram, positions: readonly { id: string; x: number; y: number }[], groupPositions?: readonly { id: string; x: number; y: number }[]): Diagram;
-  /** 恢复某一版；恢复动作本身也存一版。 */
+  /** 恢复某一版（不追加版本），同时丢弃该图上未提交的回合草稿。 */
   restore(diagram: Diagram, index: number): Diagram | undefined;
   /** 删除一张图，版本历史一并删除。 */
   delete(diagram: Diagram): void;

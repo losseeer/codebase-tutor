@@ -135,7 +135,6 @@ export function writeDraftStructure(database: TutorDatabase, diagram: Diagram, b
     threadId: existing?.threadId ?? threadId,
     baselineJson: existing ? existing.baselineJson : JSON.stringify(diagram.body),
     notesJson: JSON.stringify([...pendingNotes(existing?.notesJson ?? "[]"), note].slice(-40)),
-    startedAt: existing?.startedAt ?? at,
     updatedAt: at
   });
   const next: Diagram = { ...diagram, body: clone(body), updatedAt: new Date(at).toISOString() };
@@ -144,7 +143,7 @@ export function writeDraftStructure(database: TutorDatabase, diagram: Diagram, b
 }
 
 /** 回合内新建图：先写图库并挂空基线草稿，正常结束才落 "agent 初版"，放弃时删图。 */
-export function insertDraftDiagram(database: TutorDatabase, diagram: Diagram, note: string, threadId: string): Diagram {
+export function insertDraftDiagram(database: TutorDatabase, diagram: Diagram, threadId: string): Diagram {
   const at = Date.now();
   const next: Diagram = { ...diagram, body: clone(diagram.body), updatedAt: new Date(at).toISOString() };
   put(database, next);
@@ -153,8 +152,7 @@ export function insertDraftDiagram(database: TutorDatabase, diagram: Diagram, no
     diagramId: diagram.id,
     threadId,
     baselineJson: null,
-    notesJson: JSON.stringify([note]),
-    startedAt: at,
+    notesJson: "[]",
     updatedAt: at
   });
   return next;
@@ -270,7 +268,7 @@ export function diagramStoreFor(database: TutorDatabase, repositoryId: string) {
     insert: (diagram: Diagram) => insertDrawnDiagram(database, diagram),
     applyStructure: (diagram: Diagram, body: DiagramBody, note: string) => applyStructure(database, diagram, body, note),
     writeDraft: (diagram: Diagram, body: DiagramBody, note: string, threadId: string) => writeDraftStructure(database, diagram, body, note, threadId),
-    insertDraft: (diagram: Diagram, note: string, threadId: string) => insertDraftDiagram(database, diagram, note, threadId),
+    insertDraft: (diagram: Diagram, threadId: string) => insertDraftDiagram(database, diagram, threadId),
     pendingThread: (diagramId: string) => database.diagrams.pendingForDiagram(repositoryId, diagramId)?.threadId,
     createBlank: (name?: string) => createBlankDiagram(database, repositoryId, name),
     rename: (diagram: Diagram, name: string) => renameDiagram(database, diagram, name),

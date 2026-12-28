@@ -97,7 +97,6 @@ export const DATABASE_SCHEMA_SQL = `
         thread_id TEXT NOT NULL,
         baseline_json TEXT,
         notes_json TEXT NOT NULL,
-        started_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
         PRIMARY KEY(repository_id, diagram_id)
       );

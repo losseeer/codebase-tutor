@@ -506,6 +506,18 @@ function ContextRow({ steps, runId, selected, onSelect }: { steps: TraceStep[]; 
   );
 }
 
+function InspectorFoot({ run, canLocate, onLocate }: { run: TraceRun; canLocate: boolean; onLocate: () => void }): ReactElement {
+  return (
+    <div className="trace-inspector-foot">
+      {canLocate ? (
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onLocate}>在对话中定位</button>
+      ) : (
+        <span className="field-note">{run.scene === "practice.generate" ? "出题运行没有对应的对话消息。" : "这条运行没有绑定会话，无法定位。"}</span>
+      )}
+    </div>
+  );
+}
+
 function ContextInspector({ run, steps, canLocate, onLocate, onClose }: { run: TraceRun; steps: TraceStep[]; canLocate: boolean; onLocate: () => void; onClose: () => void }): ReactElement {
   const chars = steps.reduce((sum, step) => sum + contextChars(step), 0);
   const truncated = steps.some((step) => step.truncated);
@@ -533,13 +545,7 @@ function ContextInspector({ run, steps, canLocate, onLocate, onClose }: { run: T
           text={step.text ?? ""}
         />
       ))}
-      <div className="trace-inspector-foot">
-        {canLocate ? (
-          <button type="button" className="btn btn-sm btn-ghost" onClick={onLocate}>在对话中定位</button>
-        ) : (
-          <span className="field-note">{run.scene === "practice.generate" ? "出题运行没有对应的对话消息。" : "这条运行没有绑定会话，无法定位。"}</span>
-        )}
-      </div>
+      <InspectorFoot run={run} canLocate={canLocate} onLocate={onLocate} />
     </aside>
   );
 }
@@ -637,13 +643,7 @@ function TraceInspector({ run, step, canLocate, onLocate, onClose }: { run: Trac
       {step.reply ? <InspectSection label="回复" text={step.reply} /> : null}
       {step.detail ? <InspectSection label="摘要" text={step.detail} /> : null}
       {!hasRaw && !step.detail ? <p className="field-note">这一步只有状态，没有可展开的正文。</p> : null}
-      <div className="trace-inspector-foot">
-        {canLocate ? (
-          <button type="button" className="btn btn-sm btn-ghost" onClick={onLocate}>在对话中定位</button>
-        ) : (
-          <span className="field-note">{run.scene === "practice.generate" ? "出题运行没有对应的对话消息。" : "这条运行没有绑定会话，无法定位。"}</span>
-        )}
-      </div>
+      <InspectorFoot run={run} canLocate={canLocate} onLocate={onLocate} />
     </aside>
   );
 }

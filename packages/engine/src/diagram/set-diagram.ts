@@ -284,7 +284,7 @@ export function applyDiagramEdit(context: DiagramWriteContext, request: DiagramE
       const diagram = buildDiagram(context.repositoryId, { id: diagramId(id()), name: context.store.uniqueName(normalizeDiagramName(edit.name)), source: via === "agent" ? "agent" : "me", body: laid.body });
       const saved = context.pendingOwner === undefined
         ? context.store.insert(diagram)
-        : context.store.insertDraft(diagram, "agent 初版", context.pendingOwner);
+        : context.store.insertDraft(diagram, context.pendingOwner);
       context.journal.append("diagram_created", { diagram: saved.id, name: saved.name, source: saved.source, nodes: saved.body.nodes.length, edges: saved.body.edges.length, downgraded: settled.downgraded, via });
       context.onApplied?.({ repositoryId: context.repositoryId, diagramId: saved.id, action: "draw" });
       return { ok: true, text: `画好了「${saved.name}」：${saved.body.nodes.length} 个节点、${saved.body.edges.length} 条边，已存进图库并留了第一版${laidNote}。${downgradeNote(settled.downgraded)}`, diagram: saved };
