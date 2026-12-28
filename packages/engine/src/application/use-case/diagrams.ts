@@ -118,7 +118,7 @@ export function saveGeometryUseCase(repositoryId: string, diagramId: string, pos
   });
 }
 
-/** 恢复某一版；恢复动作本身也存一版。 */
+/** 恢复某一版。 */
 export function restoreDiagramUseCase(repositoryId: string, diagramId: string, index: number): DiagramResult<{ diagram: Diagram }> {
   const repository = repositoryOr404(repositoryId);
   if (!repository) return missing;
