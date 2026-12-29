@@ -113,6 +113,30 @@ describe("产物库形状对账", () => {
     expect(columnsOf("chat_message")).not.toContain("stage");
     expect(exerciseRows.c).toBe(0);
     expect(reviewRows.c).toBe(0);
-    expect(version).toBe(9);
+    expect(version).toBe(10);
   });
+
+
+  it("存量 diagram_pending 带 started_at NOT NULL：version 9 开库迁移去掉并保住草稿行", () => {
+    new TutorDatabase(repository).close();
+    surgery(`
+      DROP TABLE diagram_pending;
+      CREATE TABLE diagram_pending (
+        repository_id TEXT NOT NULL, diagram_id TEXT NOT NULL, thread_id TEXT NOT NULL,
+        baseline_json TEXT, notes_json TEXT NOT NULL, started_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+        PRIMARY KEY(repository_id, diagram_id)
+      );
+      INSERT INTO diagram_pending VALUES ('repo', 'dg_1', 'thread-1', NULL, '["改名 入口"]', 1, 2);
+      UPDATE schema_version SET version = 9;
+    `);
+    const database = new TutorDatabase(repository);
+    expect(columnsOf("diagram_pending")).not.toContain("started_at");
+    expect(database.diagrams.pendingForDiagram("repo", "dg_1")).toMatchObject({ threadId: "thread-1", notesJson: '["改名 入口"]' });
+    database.diagrams.putPending({ repositoryId: "repo", diagramId: "dg_2", threadId: "thread-1", baselineJson: null, notesJson: "[]", updatedAt: 3 });
+    expect(database.diagrams.pendingByThread("repo", "thread-1")).toHaveLength(2);
+    database.close();
+    new TutorDatabase(repository).close();
+    expect(columnsOf("diagram_pending")).not.toContain("started_at");
+  });
+
 });

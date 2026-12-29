@@ -16,7 +16,7 @@ import { loadAddon } from "./betterSqlite3Loader.cjs";
 import { DATABASE_SCHEMA_SQL } from "./database-schema.js";
 import { declaredColumns } from "./declared-columns.js";
 
-const schemaVersion = 9;
+const schemaVersion = 10;
 
 // runtime 接受 addon 对象，@types 只声明 string
 const nativeBinding = loadAddon() as unknown as string;
@@ -107,6 +107,12 @@ export class TutorDatabase {
       for (const row of retired) this.db.prepare("DELETE FROM exercise_cache WHERE kind = ?").run(row.kind);
       this.db.exec("DELETE FROM review_schedule WHERE exercise_id NOT IN (SELECT json_extract(exercise_json, '$.exercise.id') FROM exercise_cache);");
       this.db.prepare("UPDATE schema_version SET version = ?").run(9);
+    }
+    if (current.version < 10) {
+      // 早期版本的 diagram_pending 带有 started_at NOT NULL；去掉该列时必须先迁移存量表，否则旧 INSERT 约束仍在。
+      const hasStartedAt = (this.db.prepare("PRAGMA table_info(diagram_pending)").all() as { name: string }[]).some((column) => column.name === "started_at");
+      if (hasStartedAt) this.db.exec("ALTER TABLE diagram_pending DROP COLUMN started_at;");
+      this.db.prepare("UPDATE schema_version SET version = ?").run(10);
     }
     this.reconcileColumns(schema);
     if (current.version > schemaVersion) {
