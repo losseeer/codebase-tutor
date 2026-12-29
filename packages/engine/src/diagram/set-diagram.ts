@@ -19,7 +19,7 @@ import type { ToolDefinition } from "../source/tools/types.js";
 import type { FactsPairChecker } from "./facts-verify.js";
 import { layoutIfUnplaced, layoutLayered } from "./auto-layout.js";
 
-/** 画布结构的唯一写入口；`module` 节点的 `ref` 由索引与依赖图核对，核不上整次拒写；边的 `origin` 只降不升，每次结构改动存一版。 */
+/** 画布结构的唯一写入口；`module` 节点的 `ref` 由索引与依赖图核对，核不上整次拒写；边的 `origin` 只降不升。结构改动有 `pendingOwner` 时先记草稿、回合正常结束才提交一版，缺省单次写入立即存一版。 */
 
 export interface DiagramWriteOutcome {
   ok: boolean;

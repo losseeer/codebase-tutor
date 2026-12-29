@@ -3,8 +3,14 @@ import { abandonExpiredPending, abandonPendingByThread, commitPendingDrafts, typ
 import type { AuditSink } from "../application/port/audit-sink.js";
 import { broadcast } from "../events.js";
 
-/** 图草稿过期或被放弃后，界面显示的统一提示。 */
-const DIAGRAM_RECOVERED_MESSAGE = "状态异常，已恢复为上一版本";
+/** 图草稿过期或被放弃后，界面显示的提示：区分新建图被删除与已有图被回滚。 */
+function recoveredMessage(recovered: readonly DraftRollback[]): string {
+  const deleted = recovered.filter((draft) => draft.deleted).length;
+  const restored = recovered.length - deleted;
+  if (deleted && restored) return "未提交的图草稿已处理：新建的图已删除，已有图已回滚到上一版本";
+  if (deleted) return "未提交的新建图草稿已放弃，图已删除";
+  return "未提交的图改动已回滚到上一版本";
+}
 
 /** 图草稿已回滚/删除后：记审计并通知界面。 */
 function reportRecoveredDrafts(repositoryId: string, recovered: readonly DraftRollback[], audit?: AuditSink, reason = "abandoned"): void {
@@ -16,7 +22,7 @@ function reportRecoveredDrafts(repositoryId: string, recovered: readonly DraftRo
     type: "diagram_recovered",
     payload: {
       repositoryId,
-      message: DIAGRAM_RECOVERED_MESSAGE,
+      message: recoveredMessage(recovered),
       diagramIds: recovered.map((draft) => draft.diagramId),
       deletedIds: recovered.filter((draft) => draft.deleted).map((draft) => draft.diagramId)
     }

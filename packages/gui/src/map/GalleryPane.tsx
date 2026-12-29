@@ -56,7 +56,7 @@ export function GalleryPane({ diagrams, openId, loading, error, query, onQueryCh
         {shown.map((item) => {
           const menuItems: MenuItem[] = [
             { label: "重命名", onSelect: () => setRenaming(item.id) },
-            { label: `版本历史${item.versions ? `（${item.versions}）` : ""}`, title: "每次结构改动存一版", disabled: !item.versions, onSelect: () => onVersions(item) },
+            { label: `版本历史${item.versions ? `（${item.versions}）` : ""}`, title: "结构改动存一版；agent 回合内的改动在回合结束时合并成一版", disabled: !item.versions, onSelect: () => onVersions(item) },
             { label: "删除", danger: true, onSelect: () => onDelete(item) }
           ];
           return (

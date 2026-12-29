@@ -452,7 +452,7 @@ export function DiagramCanvas({ diagram, warnings, saveState, saveError, loading
           ref={versionsAnchor}
           type="button"
           className="btn btn-ghost btn-sm"
-          title="每次结构改动存一版"
+          title="结构改动存一版；agent 回合内的改动在回合结束时合并成一版"
           aria-haspopup="menu"
           aria-expanded={versionsShown}
           onClick={() => setVersionsShown((value) => !value)}
