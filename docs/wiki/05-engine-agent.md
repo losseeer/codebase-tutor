@@ -169,7 +169,7 @@ add_group / remove_group / relabel / move
    - `group:` 必须同时给 `files`；核不上整次拒写。
 2. `module` 节点的依据与摘要由引擎按 `ref` 现算，agent 手填的丢弃。
 3. 边 `origin` 只降不升：`static`（文件级 import 可证）> `code`（读过源码，有调用/派发边）> `inferred`（模型推断）。核不到证据就降档并记 `downgraded`。
-4. 每次结构改动存一版快照，上限 `DIAGRAM_VERSION_LIMIT = 20`；回滚不追加新版本。
+4. 结构改动先记回合草稿，回合正常结束才合并存一版，上限 `DIAGRAM_VERSION_LIMIT = 20`；回滚不追加新版本。
 5. 几何拖动**不进**这里：`PUT .../geometry` 直接改坐标，不存版本、不写审计、不经模型。
 6. `draw` 的目标解析：省略 `diagram` 时落到画布上正打开的那张（`openDiagramId`）；显式传 `"new"` 才新建；按 id 或名字找不到就拒写。模型把 `diagram` 写在 `edit` 里也接受。
 
