@@ -60,17 +60,22 @@ export function NodeDrawer({ node, outgoing, files, resolution, onClose, onOpenF
             node.text
               ? <span className="kv-v" title="正文由人或模型写">{node.text}</span>
               : <span className="kv-v muted">这张便签还是空的。</span>
-          ) : resolution.state === "ok" ? (
-            <span className="kv-v">已对应到 {resolution.files.length} 个文件</span>
-          ) : resolution.state === "stale" ? (
-            <>
-              <span className="kv-v"><span className="badge badge-warn">引用已失效</span></span>
-              <span className="kv-v muted" title={resolution.reason}>{resolution.reason}</span>
-            </>
-          ) : resolution.state === "pending" ? (
-            <span className="kv-v muted">暂时取不到文件清单</span>
           ) : (
-            <span className="kv-v muted">{node.ref ? "这个引用没找到对应文件。" : "这个节点没有指向文件的引用。"}</span>
+            <>
+              {node.sub ? <span className="kv-v">{node.sub}</span> : null}
+              {resolution.state === "ok" ? (
+                <span className="kv-v muted">已对应到 {resolution.files.length} 个文件</span>
+              ) : resolution.state === "stale" ? (
+                <>
+                  <span className="kv-v"><span className="badge badge-warn">引用已失效</span></span>
+                  <span className="kv-v muted" title={resolution.reason}>{resolution.reason}</span>
+                </>
+              ) : resolution.state === "pending" ? (
+                <span className="kv-v muted">暂时取不到文件清单</span>
+              ) : (
+                <span className="kv-v muted">{node.ref ? "这个引用没找到对应文件。" : "这个节点没有指向文件的引用。"}</span>
+              )}
+            </>
           )}
         </div>
 
