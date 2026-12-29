@@ -3,7 +3,7 @@ import { isThinkingEffortSupported } from "./thinking.js";
 import type { LlmUsage, LlmToolCall, LlmMessage, LlmCompletionInput, ThinkingEffort, LlmCompletion, LlmProvider, TeachingProviderStatus } from "../../../application/port/llm-provider.js";
 import { DEFAULT_MAX_TOKENS, LlmAbortedError, isLlmAborted } from "../../../application/port/llm-provider.js";
 import { maskSecrets } from "@codebase-tutor/domain";
-import { applyThinking } from "./thinking.js";
+import { applyThinking, resolveModelCapabilities } from "./thinking.js";
 import { activeProfile } from "./profiles.js";
 
 /** 出网前对 system、user、messages 过一遍密钥筛。 */
@@ -145,8 +145,10 @@ function profileOutputCap(): number | undefined {
   单次输出硬顶（token，思考 + 正文合计）：优先取当前配置手填值；
   没填时按缺省硬顶 = 正文缺省预算 + 思考预留。占位符显示的就是这个值。
 */
-export function outputCapTokens(headroom: number = reasoningHeadroomTokens()): number {
-  return profileOutputCap() ?? DEFAULT_MAX_TOKENS + headroom;
+export function outputCapTokens(headroom: number = reasoningHeadroomTokens(), model?: string): number {
+  const minOutputTokens = model ? resolveModelCapabilities(model).minOutputTokens : 0;
+  const effectiveHeadroom = Math.max(headroom, Math.max(0, minOutputTokens - DEFAULT_MAX_TOKENS));
+  return profileOutputCap() ?? Math.max(DEFAULT_MAX_TOKENS + effectiveHeadroom, minOutputTokens);
 }
 
 interface OutputBudget {
@@ -176,6 +178,8 @@ export class OpenAICompatibleProvider implements LlmProvider {
   private readonly fetchImpl: typeof fetch;
   /** 思考预留：从单次输出硬顶里划给思考，不计入正文预算。 */
   private readonly reasoningHeadroom: number;
+  /** 模型温度是否允许显式传入；固定温度的模型必须省略 temperature 字段。 */
+  private readonly explicitTemperature: boolean;
   /** 单次输出硬顶（思考 + 正文合计）。 */
   private readonly outputCap: number;
   /** 硬顶是否来自配置手填。 */
@@ -184,10 +188,14 @@ export class OpenAICompatibleProvider implements LlmProvider {
   constructor(private readonly options: FetchProviderOptions) {
     this.modelVersion = `openai:${options.model}`;
     this.fetchImpl = options.fetchImpl ?? fetch;
-    this.reasoningHeadroom = reasoningHeadroomTokens();
+    const capabilities = resolveModelCapabilities(options.model);
+    this.explicitTemperature = capabilities.explicitTemperature;
+    // 模型要求的最低输出预算决定缺省思考预留（例如 Kimi K3 建议 >=16000）。
+    const minHeadroom = Math.max(0, capabilities.minOutputTokens - DEFAULT_MAX_TOKENS);
+    this.reasoningHeadroom = Math.max(reasoningHeadroomTokens(), minHeadroom);
     const own = profileOutputCap();
     this.explicitCap = own !== undefined;
-    this.outputCap = own ?? DEFAULT_MAX_TOKENS + this.reasoningHeadroom;
+    this.outputCap = own ?? Math.max(DEFAULT_MAX_TOKENS + this.reasoningHeadroom, capabilities.minOutputTokens);
   }
 
   async complete(input: LlmCompletionInput): Promise<LlmCompletion> {
@@ -220,7 +228,7 @@ export class OpenAICompatibleProvider implements LlmProvider {
     }
     const payload: Record<string, unknown> = {
       model: this.options.model,
-      temperature: input.temperature ?? 0.2,
+      ...(this.explicitTemperature ? { temperature: input.temperature ?? 0.2 } : {}),
       max_tokens: budget,
       messages
     };

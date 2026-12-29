@@ -102,10 +102,10 @@ async function preflight(profile: LlmProfile): Promise<string | undefined> {
     timeoutMs: "10000"
   });
   if (!raw) return "配置不完整（缺服务商、模型或密钥）";
-  // 预检也要进工作日志：失败时才能查到是网络、密钥还是端点
-  const provider = new llmCallLog.LoggingLlmProvider(raw, "probe");
+  // 预检也要进工作日志；和 light 任务共用同一包装：模型关不掉思考就不发 off，由模型默认行为走。
+  const provider = new llmProvider.ThinkingOverrideLlmProvider(new llmCallLog.LoggingLlmProvider(raw, "probe"), "off");
   try {
-    await provider.complete({ system: "连通性检查：只回复 ok。", user: "ping", maxTokens: 16, temperature: 0, thinking: "off", scene: "profile.preflight" });
+    await provider.complete({ system: "连通性检查：只回复 ok。", user: "ping", maxTokens: 16, temperature: 0, scene: "profile.preflight" });
     return undefined;
   } catch (error) {
     return describeError(error);

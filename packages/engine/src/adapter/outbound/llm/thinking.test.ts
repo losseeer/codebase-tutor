@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { OpenAICompatibleProvider } from "./provider.js";
-import { applyThinking, isThinkingEffortSupported, resetThinkingEnvCacheForTests, resolveThinkingCapability, supportedThinkingEfforts } from "./thinking.js";
+import { applyThinking, isThinkingEffortSupported, resetThinkingEnvCacheForTests, resolveModelCapabilities, resolveThinkingCapability, supportedThinkingEfforts } from "./thinking.js";
 
 afterEach(() => {
   delete process.env.TUTOR_THINKING_STYLES;
@@ -62,12 +62,25 @@ describe("resolveThinkingCapability", () => {
     expect(resolveThinkingCapability("zhipu/glm-5.3").style).toBe("deepseek");
   });
 
-  it("Kimi：只有开关；k2.5/k2.6 可关闭，k2.7-code/k3 强制思考", () => {
+  it("Kimi：k2.5/k2.6 可关闭，k2.7-code 强制思考无档位，k3 用顶层 reasoning_effort 三档（无 off）", () => {
     expect(resolveThinkingCapability("kimi-k2.5")).toEqual({ style: "anthropic", efforts: { off: "disabled" } });
     expect(resolveThinkingCapability("kimi-k2.6")).toEqual({ style: "anthropic", efforts: { off: "disabled" } });
     expect(resolveThinkingCapability("kimi-k2.7-code")).toEqual({ style: "anthropic", efforts: {} });
-    expect(resolveThinkingCapability("kimi-k3")).toEqual({ style: "anthropic", efforts: {} });
+    expect(resolveThinkingCapability("kimi-k3")).toEqual({ style: "openai", efforts: { low: "low", high: "high", max: "max" } });
+    expect(resolveThinkingCapability("kimi-k3.1-pro"), "K3 子型号沿用同一前缀能力").toEqual(resolveThinkingCapability("kimi-k3"));
     expect(resolveThinkingCapability("moonshot/kimi-k2.6").style).toBe("anthropic");
+  });
+
+  it("模型请求约束：Kimi K3/K2.6+ 不传 temperature，K3 默认输出下限 16000", () => {
+    expect(resolveModelCapabilities("kimi-k3")).toEqual({
+      thinking: { style: "openai", efforts: { low: "low", high: "high", max: "max" } },
+      explicitTemperature: false,
+      minOutputTokens: 16_000
+    });
+    expect(resolveModelCapabilities("moonshot/kimi-k3.2-flash").explicitTemperature).toBe(false);
+    expect(resolveModelCapabilities("kimi-k2.7-code").explicitTemperature).toBe(false);
+    expect(resolveModelCapabilities("kimi-k2.6").explicitTemperature).toBe(false);
+    expect(resolveModelCapabilities("deepseek-flash")).toMatchObject({ explicitTemperature: true, minOutputTokens: 0 });
   });
 
   it("表外模型 → unknown；TUTOR_THINKING_STYLES 可声明能力且优先于内置表", () => {
@@ -151,13 +164,17 @@ describe("applyThinking", () => {
     expect(() => applyThinking({}, "glm-5.3", "off")).toThrow(/glm-5.3 不支持思考档位 "off"[\s\S]*支持：low\/high\/max/);
   });
 
-  it("Kimi：k2.6 off → thinking disabled；k3 强制思考 off 报错且支持档位为空", () => {
+  it("Kimi：k2.6 off → thinking disabled；k3 只发顶层 reasoning_effort（low/high/max），off 仍报错", () => {
     const off: Record<string, unknown> = {};
     applyThinking(off, "kimi-k2.6", "off");
     expect(off).toEqual({ thinking: { type: "disabled" } });
-    expect(() => applyThinking({}, "kimi-k3", "off")).toThrow(/kimi-k3 不支持思考档位 "off"/);
+    const high: Record<string, unknown> = {};
+    applyThinking(high, "kimi-k3", "high");
+    expect(high).toEqual({ reasoning_effort: "high" });
+    expect(high.thinking).toBeUndefined();
+    expect(() => applyThinking({}, "kimi-k3", "off")).toThrow(/kimi-k3 不支持思考档位 "off"[\s\S]*支持：low\/high\/max/);
     expect(() => applyThinking({}, "kimi-k3", "off")).not.toThrow(/TUTOR_THINKING_STYLES/);
-    expect(supportedThinkingEfforts(resolveThinkingCapability("kimi-k3"))).toEqual([]);
+    expect(supportedThinkingEfforts(resolveThinkingCapability("kimi-k3"))).toEqual(["low", "high", "max"]);
   });
 
   it("none 样式：off = 不发字段；unknown 模型显式档位抛错", () => {
@@ -202,5 +219,24 @@ describe("OpenAICompatibleProvider 按模型能力组装思考参数（端到端
     const { provider, body } = captureProvider("mystery-model");
     await expect(provider.complete({ system: "s", user: "u", thinking: "high" })).rejects.toThrow(/mystery-model 不支持思考档位 "high"/);
     expect(body()).toBeUndefined();
+  });
+
+  it("Kimi K3：不传 temperature、不发 thinking；high → reasoning_effort=high；默认输出预算抬到 16000", async () => {
+    const { provider, body } = captureProvider("kimi-k3");
+    await provider.complete({ system: "s", user: "u", temperature: 0.3 });
+    expect(body()?.temperature).toBeUndefined();
+    expect(body()?.thinking).toBeUndefined();
+    expect(body()?.reasoning_effort).toBeUndefined();
+    expect(body()?.max_tokens).toBe(16_000);
+    await provider.complete({ system: "s", user: "u", thinking: "high", temperature: 0.3 });
+    expect(body()?.reasoning_effort).toBe("high");
+    expect(body()?.thinking).toBeUndefined();
+    expect(body()?.temperature).toBeUndefined();
+  });
+
+  it("其他模型仍按原样显式传 temperature", async () => {
+    const { provider, body } = captureProvider("gpt-5.2");
+    await provider.complete({ system: "s", user: "u", temperature: 0.3 });
+    expect(body()?.temperature).toBe(0.3);
   });
 });

@@ -53,7 +53,7 @@ export function llmSettingsView(): Record<string, unknown> {
       timeoutMs: fallback.timeoutMs,
       // 占位符要显示「不填会用什么」，这两个数就是那个值
       contextWindow: contextWindowTokens(),
-      maxOutputTokens: outputCapTokens()
+      maxOutputTokens: outputCapTokens(undefined, effective().model)
     },
     pricing: currentPricing(),
     pricingSources: { input: pricingSourceOf("input"), output: pricingSourceOf("output"), cacheHit: pricingSourceOf("cacheHit") },

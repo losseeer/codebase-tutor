@@ -352,7 +352,7 @@ describe("ThinkingOverrideLlmProvider + thinking 参数", () => {
   it("强制思考模型不支持 off 时不覆盖；light 任务不会因此整条失败", async () => {
     const seen: Array<string | undefined> = [];
     const inner: LlmProvider = {
-      name: "inner", modelVersion: "openai:kimi-k2.7-code",
+      name: "inner", modelVersion: "openai:kimi-k3",
       async complete(input) { seen.push(input.thinking); return { text: "ok", finishReason: "stop" }; }
     };
     const wrapped = new ThinkingOverrideLlmProvider(inner, "off");
@@ -522,6 +522,7 @@ describe("OpenAICompatibleProvider 的单次输出硬顶与思考预留", () => 
   it("没填输出上限：缺省硬顶 = 正文缺省 8000 + 思考预留 6000", () => {
     process.env.TUTOR_LLM_REASONING_HEADROOM = "6000";
     expect(outputCapTokens()).toBe(DEFAULT_MAX_TOKENS + 6000);
+    expect(outputCapTokens(undefined, "kimi-k3"), "K3 默认硬顶按能力抬到 16000").toBe(16_000);
     process.env.TUTOR_LLM_REASONING_HEADROOM = "0";
     expect(outputCapTokens()).toBe(DEFAULT_MAX_TOKENS);
   });

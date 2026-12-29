@@ -10,6 +10,17 @@ export interface ThinkingCapability {
   efforts: Partial<Record<ThinkingEffort, string>>;
 }
 
+/** 模型请求约束：除思考参数外，还声明温度能否显式传、输出 token 的默认下限。 */
+export interface ModelCapabilities {
+  thinking: ThinkingCapability;
+  /** false = 模型把 temperature 固定为服务端值，请求体不能显式携带（例如 Kimi K3 / K2.6+）。 */
+  explicitTemperature: boolean;
+  /** 未手填「单次最大输出」时，缺省硬顶至少抬到这个值；0 = 无下限。 */
+  minOutputTokens: number;
+}
+
+type ModelEntry = { prefix: string; capability: ThinkingCapability; explicitTemperature?: boolean; minOutputTokens?: number };
+
 /** 各样式在 `TUTOR_THINKING_STYLES` 里的标准档位映射。 */
 const STYLE_VOCABULARIES: Record<Exclude<ThinkingStyle, "unknown">, ThinkingCapability["efforts"]> = {
   deepseek: { off: "disabled", low: "low", high: "high", max: "max" },
@@ -19,7 +30,7 @@ const STYLE_VOCABULARIES: Record<Exclude<ThinkingStyle, "unknown">, ThinkingCapa
 };
 
 /** 内置能力表：前缀匹配，先命中先赢（更具体的前缀必须排在前面）。 */
-const BUILTIN_CAPABILITIES: { prefix: string; capability: ThinkingCapability }[] = [
+const BUILTIN_CAPABILITIES: ModelEntry[] = [
   { prefix: "deepseek-flash", capability: { style: "deepseek", efforts: { off: "disabled", low: "low", high: "high", max: "max" } } },
   { prefix: "deepseek-v4", capability: { style: "deepseek", efforts: { off: "disabled", low: "low", high: "high", max: "max" } } },
   { prefix: "deepseek-chat", capability: { style: "none", efforts: {} } },
@@ -47,25 +58,26 @@ const BUILTIN_CAPABILITIES: { prefix: string; capability: ThinkingCapability }[]
   { prefix: "glm-5", capability: { style: "anthropic", efforts: { off: "disabled" } } },
   { prefix: "glm-4.6", capability: { style: "anthropic", efforts: { off: "disabled" } } },
   { prefix: "glm-4.5", capability: { style: "anthropic", efforts: { off: "disabled" } } },
-  // kimi-k2.7-code 与 kimi-k3 强制思考，关不掉
-  { prefix: "kimi-k2.7-code", capability: { style: "anthropic", efforts: {} } },
-  { prefix: "kimi-k3", capability: { style: "anthropic", efforts: {} } },
+  // Kimi：K3 系列不支持 thinking 字段，用顶层 reasoning_effort 三档（low/high/max，默认 max），温度固定不可传；
+  // k2.7-code 始终思考且无参数；k2.6 支持关闭，但温度固定（思考开 1.0 / 关 0.6）不能显式传。
+  { prefix: "kimi-k2.7-code", capability: { style: "anthropic", efforts: {} }, explicitTemperature: false },
+  { prefix: "kimi-k3", capability: { style: "openai", efforts: { low: "low", high: "high", max: "max" } }, explicitTemperature: false, minOutputTokens: 16_000 },
   { prefix: "kimi-k2.5", capability: { style: "anthropic", efforts: { off: "disabled" } } },
-  { prefix: "kimi-k2.6", capability: { style: "anthropic", efforts: { off: "disabled" } } }
+  { prefix: "kimi-k2.6", capability: { style: "anthropic", efforts: { off: "disabled" } }, explicitTemperature: false }
 ];
 
 /** `TUTOR_THINKING_STYLES` 的解析缓存。 */
-let envOverrides: { prefix: string; capability: ThinkingCapability }[] | undefined;
+let envOverrides: ModelEntry[] | undefined;
 
 /** 重置思考能力的环境变量解析缓存。 */
 export function resetThinkingEnvCacheForTests(): void {
   envOverrides = undefined;
 }
 
-function parseEnvOverrides(): { prefix: string; capability: ThinkingCapability }[] {
+function parseEnvOverrides(): ModelEntry[] {
   if (envOverrides) return envOverrides;
   const raw = process.env.TUTOR_THINKING_STYLES ?? "";
-  const entries: { prefix: string; capability: ThinkingCapability }[] = [];
+  const entries: ModelEntry[] = [];
   for (const pair of raw.split(",")) {
     const trimmed = pair.trim();
     if (!trimmed) continue;
@@ -86,17 +98,23 @@ function parseEnvOverrides(): { prefix: string; capability: ThinkingCapability }
   return entries;
 }
 
-/** 按模型 slug 解析思考能力；vendor 前缀 slug 对完整 slug 与最后一段分别匹配。 */
-export function resolveThinkingCapability(model: string): ThinkingCapability {
+/** 按模型 slug 解析请求约束；vendor 前缀 slug 对完整 slug 与最后一段分别匹配。 */
+export function resolveModelCapabilities(model: string): ModelCapabilities {
   const slug = model.trim();
   const candidates = slug.includes("/") ? [slug, slug.slice(slug.lastIndexOf("/") + 1)] : [slug];
-  for (const entry of parseEnvOverrides()) {
-    if (candidates.some((candidate) => candidate.startsWith(entry.prefix))) return entry.capability;
-  }
-  for (const entry of BUILTIN_CAPABILITIES) {
-    if (candidates.some((candidate) => candidate.startsWith(entry.prefix))) return entry.capability;
-  }
-  return { style: "unknown", efforts: {} };
+  const entry = parseEnvOverrides().find((item) => candidates.some((candidate) => candidate.startsWith(item.prefix)))
+    ?? BUILTIN_CAPABILITIES.find((item) => candidates.some((candidate) => candidate.startsWith(item.prefix)));
+  if (!entry) return { thinking: { style: "unknown", efforts: {} }, explicitTemperature: true, minOutputTokens: 0 };
+  return {
+    thinking: entry.capability,
+    explicitTemperature: entry.explicitTemperature ?? true,
+    minOutputTokens: entry.minOutputTokens ?? 0
+  };
+}
+
+/** 按模型 slug 解析思考能力；vendor 前缀 slug 对完整 slug 与最后一段分别匹配。 */
+export function resolveThinkingCapability(model: string): ThinkingCapability {
+  return resolveModelCapabilities(model).thinking;
 }
 
 /** 该模型支持的显式档位（auto 恒可用，不在此列）。 */

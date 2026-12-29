@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { activateProfileUseCase } from "./profiles.js";
+import { activateProfileUseCase, testProfileUseCase } from "./profiles.js";
 
 describe("配置切换", () => {
   it("不存在的配置报 not-found", async () => {
@@ -71,5 +71,31 @@ describe("网络错误原因", () => {
     expect(describeError(Object.assign(new Error("fetch failed"), { cause: { code: "ECONNREFUSED" } }))).toBe("fetch failed（ECONNREFUSED）");
     expect(describeError(new Error("fetch failed"))).toBe("fetch failed");
     expect(describeError(new Error("bad port"))).toContain("端口被禁止");
+  });
+});
+
+
+describe("测试连接对固定参数模型的处理", () => {
+  it("kimi-k3 预检：不发 temperature / thinking，按模型默认思考通过", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tutor-preflight-"));
+    const savedLog = process.env.TUTOR_LLM_LOG;
+    process.env.TUTOR_LLM_LOG = join(dir, "llm.log");
+    let captured: Record<string, unknown> | undefined;
+    vi.stubGlobal("fetch", vi.fn(async (_url: unknown, init?: RequestInit) => {
+      captured = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(JSON.stringify({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } }), { status: 200, headers: { "content-type": "application/json" } });
+    }));
+    try {
+      const result = await testProfileUseCase({ provider: "openai-compatible", model: "kimi-k3", baseUrl: "https://kimi.example.com/v1", apiKey: "fixture-key" });
+      expect(result).toEqual({ ok: true });
+      expect(captured?.temperature, "固定温度模型不能显式传 temperature").toBeUndefined();
+      expect(captured?.thinking).toBeUndefined();
+      expect(captured?.reasoning_effort).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+      if (savedLog === undefined) delete process.env.TUTOR_LLM_LOG;
+      else process.env.TUTOR_LLM_LOG = savedLog;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
