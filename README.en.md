@@ -35,7 +35,7 @@ For reading a local repository: it maps the directory layout, dependencies, and 
 
 | Workspace | Purpose |
 |---|---|
-| Architecture overview | Module boundaries, dependencies, and calls on an infinite canvas; drags and renames are saved, structural edits are proposed by the agent from code evidence, and every edit is versioned and restorable |
+| Architecture overview | Module boundaries, dependencies, and calls on an infinite canvas; drags and renames are saved, structural edits are proposed by the agent from code evidence, and structural edits are committed as one version at the end of the agent turn and restorable |
 | Code Q&A | The repository tree is the workspace: selecting a file or directory sets the teaching domain, with symbol anchors as evidence |
 | Practice | Generate, sandbox-verify, grade, and review exercises; topics are user-defined, and the question bank can be reviewed or deleted |
 
