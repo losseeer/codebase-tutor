@@ -603,3 +603,56 @@ describe("回合草稿：正常结束才提交一版", () => {
     f.database.close();
   });
 });
+
+
+describe("节点完整说明 description 与卡片短文 sub", () => {
+  const longSummary = "六道校验依次执行：URL 准入（拦截内网地址与保留网段）、域名与协议白名单、链接长度上限、敏感词命中、重定向链次数、运营黑白名单，任意一项不过直接返回 400，不占短码。";
+
+  it("只给长 sub 时：卡片 sub 截到 20 字，详情 description 保留全文", () => {
+    const parsed = parseDiagramEditArguments(JSON.stringify({
+      edit: { action: "draw", name: "说明测试", body: { groups: [], nodes: [{ ...moduleNode("n-api", "file:src/api.ts", "接口层", 0, 0), sub: longSummary }], edges: [] } }
+    }));
+    expect(parsed.error).toBeUndefined();
+    expect(parsed.ignored).toEqual([]);
+    const f = fixture();
+    const outcome = applyDiagramEdit(f.context, parsed.request!, "agent");
+    expect(outcome.ok, outcome.text).toBe(true);
+    const node = outcome.diagram!.body.nodes[0]!;
+    expect(node.sub).toBe(longSummary.slice(0, 20));
+    expect(node.description).toBe(longSummary);
+    f.database.close();
+  });
+
+  it("显式给 description 与 sub：卡片短文不被覆盖，详情全文不截断", () => {
+    const full = `${"A".repeat(120)}，结尾细节也完整保留`;
+    const f = fixture();
+    const outcome = applyDiagramEdit(f.context, { edit: { action: "draw", name: "双字段", body: { groups: [], nodes: [{ ...moduleNode("n-api", "file:src/api.ts", "接口层", 0, 0), sub: "URL 准入与参数校验", description: full }], edges: [] } } }, "agent");
+    expect(outcome.ok, outcome.text).toBe(true);
+    const node = outcome.diagram!.body.nodes[0]!;
+    expect(node.sub).toBe("URL 准入与参数校验");
+    expect(node.description).toBe(full);
+    expect(node.description).toHaveLength(full.length);
+    f.database.close();
+  });
+
+  it("relabel 只改 description 时全文更新、卡片按新全文截 20 字；旧节点抽屉口径回落 sub", () => {
+    const f = fixture();
+    const seededDiagram = seeded(f.context);
+    const full = "只更新详情说明，这段超过二十个字且不做截断。";
+    const parsed = parseDiagramEditArguments(JSON.stringify({ edit: { action: "relabel", target: "n-api", description: full } }));
+    expect(parsed.error).toBeUndefined();
+    const edited = applyDiagramEdit(f.context, parsed.request!, "agent");
+    expect(edited.ok, edited.text).toBe(true);
+    const node = edited.diagram!.body.nodes.find((item) => item.id === "n-api")!;
+    expect(node.description).toBe(full);
+    expect(node.sub).toBe(full.slice(0, 20));
+    expect(node.label).toBe("接口层");
+
+    // 模拟未带新字段的旧图数据：没有 description 时仍有 sub 供抽屉回落显示。
+    const oldNode = { ...node };
+    delete oldNode.description;
+    expect(oldNode.sub).toBeTruthy();
+    expect(seededDiagram.versions).toHaveLength(1);
+    f.database.close();
+  });
+});

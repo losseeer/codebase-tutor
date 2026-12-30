@@ -44,6 +44,7 @@ export function NodeDrawer({ node, outgoing, files, resolution, onClose, onOpenF
   onBind: () => void;
 }): ReactElement {
   const isNote = node.kind === "note";
+  const moduleSummary = node.description ?? node.sub;
   const badgeText = isNote ? (node.sub ?? "便签") : resolution.state === "ok" ? "代码实体" : "节点";
 
   return (
@@ -62,7 +63,7 @@ export function NodeDrawer({ node, outgoing, files, resolution, onClose, onOpenF
               : <span className="kv-v muted">这张便签还是空的。</span>
           ) : (
             <>
-              {node.sub ? <span className="kv-v">{node.sub}</span> : null}
+              {moduleSummary ? <span className="kv-v" style={{ whiteSpace: "pre-wrap" }}>{moduleSummary}</span> : null}
               {resolution.state === "ok" ? (
                 <span className="kv-v muted">已对应到 {resolution.files.length} 个文件</span>
               ) : resolution.state === "stale" ? (

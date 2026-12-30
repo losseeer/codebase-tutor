@@ -30,4 +30,5 @@ description: 画架构图、流程图与时序图：定目标与范围，用静�
 - 局部修正用 `add_node` / `remove_edge` / `move`，无需整张重画。
 - `origin` 只填 `static` 或 `code`：产物可核实则填 `static`，读过源码且能指明交接处填 `code`；引擎核实不到时自动降为 `inferred`。
 - `kind=module` 必须带真 `ref`：`file:<路径>` / `dir:<目录>` / `symbol:<路径>#<符号>`，或 `group:<id>` 附 `files`。
+- `module` 节点：`sub` 写卡片上的短说明（≤20 字）；`description` 写右侧详情栏的完整说明（不截断）。
 - 规模：节点 ≤ 12、边 ≤ 15。

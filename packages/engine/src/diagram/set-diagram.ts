@@ -181,17 +181,20 @@ function settleBody(body: DiagramBody, index: RefIndex, context: DiagramWriteCon
     } else {
       return `节点类型只有 module 与 note 两种，收到「${String(node.kind)}」`;
     }
-    const sub = clampText(node.sub, 20);
+    const rawSub = typeof node.sub === "string" && node.sub.trim() ? node.sub.trim() : undefined;
+    const rawDescription = typeof node.description === "string" && node.description.trim() ? node.description.trim() : undefined;
+    const fullDescription = node.kind === "module" ? (rawDescription ?? rawSub) : undefined;
+    const sub = node.kind === "module" ? (rawSub ?? fullDescription)?.slice(0, 20) : clampText(node.sub, 20);
     nodes.push({
       ...node,
       label,
       x: clampCoord(node.x),
       y: clampCoord(node.y),
-      ...(sub ? { sub } : {}),
+      ...(sub ? { sub } : { sub: undefined }),
       ...(node.group && body.groups.some((group) => group.id === node.group) ? { group: node.group } : { group: undefined }),
       ...(node.kind === "note"
-        ? { ...(node.ref ? { ref: node.ref } : { ref: undefined }), files: undefined, text: clampText(node.text, 500) ?? "" }
-        : { files, text: undefined })
+        ? { description: undefined, ...(node.ref ? { ref: node.ref } : { ref: undefined }), files: undefined, text: clampText(node.text, 500) ?? "" }
+        : { description: fullDescription, files, text: undefined })
     });
   }
   const nodesById = new Map(nodes.map((node) => [node.id, node]));
@@ -338,9 +341,24 @@ export function applyDiagramEdit(context: DiagramWriteContext, request: DiagramE
     body.nodes = body.nodes.map((node) => (node.group === edit.target ? { ...node, group: undefined } : node));
   } else if (edit.action === "relabel") {
     const label = clampText(edit.label, 60);
-    const sub = clampText(edit.sub, 20);
+    const sub = edit.sub?.trim();
     const text = clampText(edit.text, 500);
-    if (body.nodes.some((node) => node.id === edit.target)) body.nodes = body.nodes.map((node) => (node.id === edit.target ? { ...node, ...(label ? { label } : {}), ...(sub !== undefined ? { sub } : {}), ...(text !== undefined ? { text } : {}) } : node));
+    const fullDesc = edit.description?.trim();
+    if (body.nodes.some((node) => node.id === edit.target)) body.nodes = body.nodes.map((node) => {
+      if (node.id !== edit.target) return node;
+      if (node.kind === "note") {
+        return { ...node, ...(label ? { label } : {}), ...(sub !== undefined ? { sub: sub.slice(0, 20) } : {}), ...(text !== undefined ? { text } : {}) };
+      }
+      const nextFull = fullDesc || sub;
+      const nextSub = nextFull ? (sub || nextFull).slice(0, 20) : undefined;
+      return {
+        ...node,
+        ...(label ? { label } : {}),
+        ...(nextSub !== undefined ? { sub: nextSub } : {}),
+        ...(nextFull ? { description: nextFull } : {}),
+        ...(text !== undefined ? { text } : {})
+      };
+    });
     else if (body.groups.some((group) => group.id === edit.target)) body.groups = body.groups.map((group) => (group.id === edit.target ? { ...group, ...(label ? { label } : {}) } : group));
     else return refuse(`图上没有 ${edit.target} 这个节点或分组`);
   } else if (edit.action === "move") {
@@ -382,17 +400,19 @@ const EDIT_FIELDS: Record<DiagramEdit["action"], readonly string[]> = {
   remove_edge: ["action", "target"],
   add_group: ["action", "group"],
   remove_group: ["action", "target"],
-  relabel: ["action", "target", "label", "sub", "text"],
+  relabel: ["action", "target", "label", "sub", "text", "description"],
   move: ["action", "target", "x", "y"]
 };
 
-const NODE_FIELDS = ["id", "kind", "label", "sub", "x", "y", "group", "ref", "files", "text"];
+const NODE_FIELDS = ["id", "kind", "label", "sub", "description", "x", "y", "group", "ref", "files", "text"];
 const EDGE_FIELDS = ["id", "from", "to", "origin", "label", "evidence"];
 const GROUP_FIELDS = ["id", "label", "x", "y", "w", "h"];
 const BODY_FIELDS = ["groups", "nodes", "edges"];
 
 const textOf = (value: unknown, limit: number): string => (typeof value === "string" ? value.trim().slice(0, limit) : "");
 const optionalText = (value: unknown, limit: number): string | undefined => (typeof value === "string" ? value.trim().slice(0, limit) : undefined);
+/** 完整说明不做长度截断，只去掉首尾空白。 */
+const optionalFullText = (value: unknown): string | undefined => (typeof value === "string" && value.trim() ? value.trim() : undefined);
 const coordOf = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);
 function noteExtras(entry: Record<string, unknown>, allowed: readonly string[], where: string, ignored: string[]): void {
   for (const key of Object.keys(entry)) if (!allowed.includes(key)) ignored.push(`${where}.${key}`);
@@ -406,10 +426,12 @@ function nodeFrom(raw: unknown, ignored: string[]): DiagramNode | string {
   const label = textOf(entry.label, 60);
   if (!id || !label) return "node 要有 id 和一个说得出口的名字：版本历史与「删掉这个节点」都靠 id 认，名字是读者唯一看得见的一格";
   if (entry.kind !== "module" && entry.kind !== "note") return "node 的 kind 必须写出来，只有 module 与 note 两种";
-  const sub = optionalText(entry.sub, 20);
   const group = optionalText(entry.group, 60);
   const base: DiagramNode = { id, kind: entry.kind, label, x: coordOf(entry.x), y: coordOf(entry.y) };
   if (entry.kind === "module") {
+    const rawSub = optionalFullText(entry.sub);
+    const description = optionalFullText(entry.description) ?? rawSub;
+    const sub = (rawSub ?? description)?.slice(0, 20);
     // 这里只校验 ref 是否给出，能否解析由 settleBody 判定。
     const ref = textOf(entry.ref, 200);
     if (!ref) return "kind=module 的节点要写 ref：file:<路径> / dir:<目录> / symbol:<路径>#<符号> / group:<id>";
@@ -417,8 +439,9 @@ function nodeFrom(raw: unknown, ignored: string[]): DiagramNode | string {
       ? entry.files.flatMap((item): string[] => (typeof item === "string" && item.trim() ? [item.trim().replaceAll("\\", "/").slice(0, 400)] : [])).slice(0, 500)
       : undefined;
     if (entry.files !== undefined && !files) return "node.files 要是字符串数组（仓库内相对路径）";
-    return { ...base, ...(sub ? { sub } : {}), ...(group ? { group } : {}), ref, ...(files?.length ? { files } : {}) };
+    return { ...base, ...(sub ? { sub } : {}), ...(description ? { description } : {}), ...(group ? { group } : {}), ref, ...(files?.length ? { files } : {}) };
   }
+  const sub = optionalText(entry.sub, 20);
   const text = optionalText(entry.text, 500);
   return { ...base, ...(sub ? { sub } : {}), ...(group ? { group } : {}), text: text ?? "" };
 }
@@ -478,8 +501,9 @@ function bodyFrom(raw: unknown, ignored: string[]): DiagramBody | string {
 /** set_diagram 的完整约定：只在 action=help 或写错时返回。 */
 export const DIAGRAM_TOOL_HELP = [
   "set_diagram 约定：",
-  "- 动作：draw（给 name 与 body={groups,nodes,edges}）、add_node（给 node）、remove_node（给 target）、add_edge（给 edge）、remove_edge（给 target）、add_group（给 group）、remove_group（给 target）、relabel（给 target 与 label/sub/text）、move（给 target、x、y）。",
-  "- 字段：node={id,kind:module|note,label,x,y,sub?,group?,ref?,text?}、edge={id,from,to,origin:static|code,label?,evidence?}、group={id,label,x,y,w,h}。",
+  "- 动作：draw（给 name 与 body={groups,nodes,edges}）、add_node（给 node）、remove_node（给 target）、add_edge（给 edge）、remove_edge（给 target）、add_group（给 group）、remove_group（给 target）、relabel（给 target 与 label/sub/text/description）、move（给 target、x、y）。",
+  "- 字段：node={id,kind:module|note,label,x,y,sub?,description?,group?,ref?,text?}、edge={id,from,to,origin:static|code,label?,evidence?}、group={id,label,x,y,w,h}。",
+  "- module 节点：sub 是卡片短字（≤20 字）；description 是右侧详情栏的完整说明（不截断）。只写 sub 时完整原文也会留到详情栏。",
   "- kind=module 的节点必须带 ref：file:<仓库内路径>、dir:<仓库内目录>、symbol:<仓库内路径>#<符号名>、group:<id>；分组还要给 files 清单。引擎按索引与依赖图核对，指不到会拒绝。",
   "- origin 只填 static 或 code；引擎逐条核验，核不到会降为 inferred 并写明原因。",
   "- diagram 省略时改画布上正打开的那张（没有打开的图才新建）；要另起一张传 \"new\"；图元 id 取上下文中的画布现场。",
@@ -537,11 +561,12 @@ export function parseDiagramEditArguments(raw: string): { request?: DiagramEditR
     edit = { action, target };
   } else if (action === "relabel") {
     const label = optionalText(source.label, 60);
-    const sub = optionalText(source.sub, 20);
+    const sub = optionalFullText(source.sub);
     const text = optionalText(source.text, 500);
+    const description = optionalFullText(source.description);
     if (!target) return missing("target（要改名的节点或分组 id）");
-    if (label === undefined && sub === undefined && text === undefined) return { ignored, error: "relabel 至少给 label / sub / text 一个：三个都不给就等于什么都没改，却要存一版" };
-    edit = { action: "relabel", target, ...(label ? { label } : {}), ...(sub !== undefined ? { sub } : {}), ...(text !== undefined ? { text } : {}) };
+    if (label === undefined && sub === undefined && text === undefined && description === undefined) return { ignored, error: "relabel 至少给 label / sub / text / description 一个：四个都不给就等于什么都没改" };
+    edit = { action: "relabel", target, ...(label ? { label } : {}), ...(sub !== undefined ? { sub } : {}), ...(text !== undefined ? { text } : {}), ...(description !== undefined ? { description } : {}) };
   } else {
     if (!target) return missing("target（要挪的那个节点 id）");
     if (typeof source.x !== "number" || typeof source.y !== "number") return { ignored, error: "move 要给 x 与 y 两个数字：这一格是引擎替用户挪东西，坐标含糊不能写盘" };

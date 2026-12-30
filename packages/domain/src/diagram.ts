@@ -13,8 +13,10 @@ export interface DiagramNode {
   id: string;
   kind: DiagramNodeKind;
   label: string;
-  /** 角色小字（入口 / 核心 / 环节 / 决策……）。`module` 节点没写就现算一个。 */
+  /** 卡片上的短说明，最长 20 字（完整说明见 `description`）。 */
   sub?: string;
+  /** 模块节点的完整说明（不截断）；卡片只显示 `sub`，详情抽屉显示它。 */
+  description?: string;
   /** 画布世界坐标，左上角，px。 */
   x: number;
   y: number;
@@ -96,7 +98,7 @@ export type DiagramEdit =
   | { action: "remove_edge"; target: string }
   | { action: "add_group"; group: DiagramGroup }
   | { action: "remove_group"; target: string }
-  | { action: "relabel"; target: string; label?: string; sub?: string; text?: string }
+  | { action: "relabel"; target: string; label?: string; sub?: string; text?: string; description?: string }
   /** 几何：用户自己拖动走另一条路由，不进这里、不存版本。 */
   | { action: "move"; target: string; x: number; y: number };
 
