@@ -1,17 +1,47 @@
 import type { TurnCheckpointChannel, TurnLoopState } from "../../source/tool-loop.js";
+import type { ToolResultArchive } from "../../source/recall-context.js";
 import { traceEngine } from "@codebase-tutor/platform";
 import { withDatabase } from "../../adapter/outbound/persistence/database.js";
 
 /**
   回合检查点通道的装配：一个工具轮一份快照，同一线程续跑。
-  残局只在异常退出、预算或轮次中断、等用户回答三种情况下留下；正常收尾与用户主动停止都删行。
-  超过 `CHECKPOINT_TTL_MS` 的残局在任何读写前清掉；单份快照超过 `CHECKPOINT_MAX_BYTES` 不存。
+  正常收尾才删检查点行；用户主动停止保留为 aborted（不自动续跑），其余异常/中断/等回答保留可续跑状态。
+  超过 `CHECKPOINT_TTL_MS` 的记录在任何读写前清掉；单份快照超过 `CHECKPOINT_MAX_BYTES` 不存。归档原文随会话删除或 TTL 清理。
 */
 
 /** 残局的保留时长，超过即在任何读写前清掉。 */
 export const CHECKPOINT_TTL_MS = 6 * 60 * 60 * 1000;
 /** 单份快照的字节上限，超过则本轮不存。 */
 export const CHECKPOINT_MAX_BYTES = 4_000_000;
+
+/** 折叠原文的读写归档：失败记 degrade 并返回 false/undefined，由调用方决定不折叠或如实回报。 */
+function toolResultArchive(repositoryPath: string, threadId: string, ttlMs: number): ToolResultArchive {
+  return {
+    save: (entry) => {
+      try {
+        return withDatabase(repositoryPath, (database) => {
+          database.checkpoints.prune(Date.now() - ttlMs);
+          database.checkpoints.saveToolResult({ threadId, toolCallId: entry.toolCallId, toolName: entry.toolName, argsSummary: entry.argsSummary, content: entry.content });
+          return true;
+        });
+      } catch (error) {
+        traceEngine("degrade", { component: "tool_result_archive", action: "save", cause: error instanceof Error ? error.message : String(error) });
+        return false;
+      }
+    },
+    get: (toolCallId) => {
+      try {
+        return withDatabase(repositoryPath, (database) => {
+          database.checkpoints.prune(Date.now() - ttlMs);
+          return database.checkpoints.toolResult(threadId, toolCallId);
+        });
+      } catch (error) {
+        traceEngine("degrade", { component: "tool_result_archive", action: "get", cause: error instanceof Error ? error.message : String(error) });
+        return undefined;
+      }
+    }
+  };
+}
 
 export function turnCheckpointChannel(input: {
   repositoryPath: string;
@@ -27,6 +57,7 @@ export function turnCheckpointChannel(input: {
     return { restore: () => undefined, claimAsk: () => undefined, save: () => undefined, clear: () => undefined };
   }
   return {
+    archive: toolResultArchive(repositoryPath, threadId, input.ttlMs ?? CHECKPOINT_TTL_MS),
     restore: (inputHash) => {
       try {
         return withDatabase(repositoryPath, (database) => {

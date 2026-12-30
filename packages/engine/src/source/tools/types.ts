@@ -73,6 +73,8 @@ export interface ToolContext {
   onProgress?: (progress: ReadToolProgress) => void;
   /** 本轮按需目录；由装配层算好，目录工具与调用器共用。 */
   catalog?: ToolCatalog;
+  /** 按引用取回本会话已折叠的工具结果原文（offset/maxChars 按字符分段）；未开放时 recall_context 不挂载。 */
+  recall?: (ref: string, offset?: number, maxChars?: number) => { text: string; ok: boolean };
 }
 
 /** 按需目录：只包含本轮被收起的工具。 */

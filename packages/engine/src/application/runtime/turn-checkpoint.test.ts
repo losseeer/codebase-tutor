@@ -55,6 +55,25 @@ describe("回合检查点通道", () => {
     expect(withDatabase(repository, (database) => database.checkpoints.stats().rows)).toBe(0);
   });
 
+it("归档原文随 channel 持久化：按线程隔离、clear 后仍可取、clearThread 与 prune 会清掉", () => {
+    const a = channel("t-arch-a");
+    const b = channel("t-arch-b");
+    const entry = { toolCallId: "tc-1", toolName: "read_file", argsSummary: '{"path":"a.ts"}', content: "完整原文内容".repeat(50) };
+    expect(a.archive).toBeDefined();
+    expect(a.archive!.save(entry)).toBe(true);
+    expect(a.archive!.get("tc-1")?.content).toBe(entry.content);
+    expect(b.archive!.get("tc-1"), "别的线程读不到这条 ref").toBeUndefined();
+
+    a.clear();
+    expect(a.archive!.get("tc-1"), "回合正常收尾清检查点，不误删同会话内可能仍引用的原文").toBeDefined();
+    expect(withDatabase(repository, (database) => database.checkpoints.clearThread("t-arch-a"))).toBe(0);
+    expect(a.archive!.get("tc-1"), "删线程清掉归档").toBeUndefined();
+
+    expect(a.archive!.save(entry)).toBe(true);
+    withDatabase(repository, (database) => database.checkpoints.prune(Date.now() + 1_000));
+    expect(a.archive!.get("tc-1"), "TTL 过期一并清归档").toBeUndefined();
+  });
+
   it("不是同一个问题就不续跑：inputHash 对不上时残局留着也不接", () => {
     const c = channel("t2");
     c.save(HASH, state(1, "首问"));

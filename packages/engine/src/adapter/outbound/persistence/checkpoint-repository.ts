@@ -46,14 +46,28 @@ export class CheckpointRepository {
     return this.db.prepare("DELETE FROM turn_checkpoint WHERE thread_id = ? AND scene = ?").run(threadId, scene).changes;
   }
 
-  /** 删线程/删消息时清掉该线程所有场景的检查点。 */
+  /** 删线程/删消息时清掉该线程所有场景的检查点，以及它的折叠原文归档。 */
   clearThread(threadId: string): number {
+    this.db.prepare("DELETE FROM tool_result_archive WHERE thread_id = ?").run(threadId);
     return this.db.prepare("DELETE FROM turn_checkpoint WHERE thread_id = ?").run(threadId).changes;
   }
 
-  /** 按 TTL 删除过期检查点。 */
+  /** 按 TTL 删除过期检查点与折叠原文。 */
   prune(olderThan: number): number {
+    this.db.prepare("DELETE FROM tool_result_archive WHERE updated_at < ?").run(olderThan);
     return this.db.prepare("DELETE FROM turn_checkpoint WHERE updated_at < ?").run(olderThan).changes;
+  }
+
+  /** 写入一条折叠出上下文的工具结果原文；同键重复写入为覆盖（幂等）。 */
+  saveToolResult(input: { threadId: string; toolCallId: string; toolName: string; argsSummary: string; content: string }): void {
+    this.db.prepare("INSERT OR REPLACE INTO tool_result_archive(thread_id, tool_call_id, tool_name, args_summary, content, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(input.threadId, input.toolCallId, input.toolName, input.argsSummary, input.content, Date.now());
+  }
+
+  /** 按会话与调用 id 取回折叠原文；找不到返回 undefined。 */
+  toolResult(threadId: string, toolCallId: string): { toolCallId: string; toolName: string; argsSummary: string; content: string } | undefined {
+    return this.db.prepare("SELECT tool_call_id AS toolCallId, tool_name AS toolName, args_summary AS argsSummary, content FROM tool_result_archive WHERE thread_id = ? AND tool_call_id = ?")
+      .get(threadId, toolCallId) as { toolCallId: string; toolName: string; argsSummary: string; content: string } | undefined;
   }
 
   /** 现存行数与最旧一行的时间戳。 */

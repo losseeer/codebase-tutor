@@ -27,12 +27,14 @@ function surfaceContext(repository: ImportedRepository, scope: AgentScope, opera
     ctx.facts = { apply: () => "" };
     ctx.diagram = { apply: () => "" };
     ctx.ask = { facets: ["range", "goal"] };
+    ctx.recall = () => ({ text: "", ok: false });
     return ctx;
   }
   if (scope === "teaching") {
     ctx.search = {} as NonNullable<ToolContext["search"]>;
     // 代码问答的回合装配与教学技能都要求先查静态产物（teach-code-concepts §5），能力面必须一致
     ctx.facts = { apply: () => "" };
+    ctx.recall = () => ({ text: "", ok: false });
     return ctx;
   }
   const plan = PRACTICE_FACE_PLAN[operation];
@@ -52,6 +54,7 @@ function toolEntry(definition: ToolDefinition, group: ToolGroup, available: bool
     description: definition.summary,
     available,
     ...(available && group.id === "ask" ? { conditional: true, reason: "未选范围且连续提问未超限时才出现" } : {}),
+    ...(available && definition.name === "recall_context" ? { conditional: true, reason: "绑定会话并开启检查点时可用，只能取回本会话折叠的工具结果" } : {}),
     ...(available ? {} : { reason: unavailableReason(definition, ctx) })
   };
 }

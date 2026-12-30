@@ -1012,3 +1012,55 @@ describe("ask_user（回合内提问：问句即本轮正文，快照留着等�
     expect(result.asked).toBeUndefined();
   });
 });
+
+describe("recall_context 在工具循环中的接入", () => {
+  it("挂载 archive 后模型可见 recall_context，调用时取回本会话归档原文且不污染 read_file 审计", async () => {
+    const archived = new Map<string, { toolCallId: string; toolName: string; argsSummary: string; content: string }>();
+    const original = "原文正文 ABCDEFGH".repeat(80);
+    const prefolded: LlmMessage[] = Array.from({ length: 4 }, (_, index) => [
+      { role: "assistant" as const, content: "", toolCalls: [{ id: `old-${index}`, name: "read_file", argumentsJson: `{"path":"f${index}.ts"}` }] },
+      { role: "tool" as const, toolCallId: `old-${index}`, content: `${original}-${index}` }
+    ]).flat();
+    compactTurnContext(prefolded, {
+      window: 1_000,
+      archive: { save: (e) => { archived.set(e.toolCallId, e); return true; }, get: (id) => archived.get(id) }
+    });
+    expect(prefolded[1]!.content).toContain('ref="old-0"');
+
+    const { provider, calls } = scriptedProvider([
+      { text: "", toolCalls: [{ id: "rec-1", name: "recall_context", argumentsJson: JSON.stringify({ ref: "old-0", offset: 0, maxChars: 200 }) }], usage: { inputTokens: 100, outputTokens: 10 }, finishReason: "tool_calls" },
+      { text: "已根据取回原文作答。", usage: { inputTokens: 120, outputTokens: 20 }, finishReason: "stop" }
+    ]);
+    const checkpoint: TurnCheckpointChannel = {
+      restore: () => ({ round: 4, state: { messages: prefolded, rounds: 4, succeededReads: 4, externalCalls: 0, fileReads: [], codeSearches: [], skillReads: [], mcpCalls: [] } }),
+      save: () => undefined,
+      clear: () => undefined,
+      archive: { save: (e) => { archived.set(e.toolCallId, e); return true; }, get: (id) => archived.get(id) }
+    };
+    const result = await runLoop({ provider, repoPath, system: "s", user: "u", checkpoint, maxRounds: 10 });
+    expect(result.completion.text).toBe("已根据取回原文作答。");
+    expect(calls[0]!.tools?.map((tool) => tool.name)).toContain("recall_context");
+    const recalledList = (calls[1]!.messages ?? []).filter((m) => m.role === "tool");
+    const recalled = recalledList[recalledList.length - 1]!;
+    expect(recalled.content).toContain((`${original}-0`).slice(0, 200));
+    expect(result.fileReads, "recall 读的是本会话已有快照，不重复计读取审计").toHaveLength(0);
+  });
+
+  it("请求未知 ref 时如实回报未命中而不是空串或编造内容", async () => {
+    const { provider, calls } = scriptedProvider([
+      { text: "", toolCalls: [{ id: "rec-x", name: "recall_context", argumentsJson: JSON.stringify({ ref: "missing-ref" }) }], usage: { inputTokens: 100, outputTokens: 10 }, finishReason: "tool_calls" },
+      { text: "未找到，换读原文件。", usage: { inputTokens: 120, outputTokens: 20 }, finishReason: "stop" }
+    ]);
+    const checkpoint: TurnCheckpointChannel = {
+      restore: () => undefined,
+      save: () => undefined,
+      clear: () => undefined,
+      archive: { save: () => true, get: () => undefined }
+    };
+    await runLoop({ provider, repoPath, system: "s", user: "u", checkpoint, maxRounds: 10 });
+    const replyList = (calls[1]!.messages ?? []).filter((m) => m.role === "tool");
+    const reply = replyList[replyList.length - 1]!;
+    expect(reply.content).toContain('missing-ref');
+    expect(reply.content).toContain("找不到");
+  });
+});

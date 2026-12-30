@@ -7,6 +7,7 @@ import { ASK_USER_DEFINITION } from "../ask-user.js";
 import { READ_SKILL_DEFINITION } from "../skills-tool.js";
 import { SET_DIAGRAM_DEFINITION } from "../../diagram/set-diagram.js";
 import { QUERY_FACTS_DEFINITION } from "../../facts/query.js";
+import { RECALL_CONTEXT_DEFINITION } from "../recall-context.js";
 import type { ToolContext, ToolDefinition, ToolGroup } from "./types.js";
 
 /** 进程级注册表：内部工具按领域分组；MCP 由适配器按本轮上下文补充分组。 */
@@ -46,6 +47,13 @@ export const INTERNAL_GROUPS: ToolGroup[] = [
     scope: "all",
     available: (ctx) => Boolean(ctx.facts),
     tools: [QUERY_FACTS_DEFINITION]
+  },
+  {
+    id: "context",
+    summary: "本会话折叠的工具结果原文",
+    scope: "all",
+    available: (ctx) => Boolean(ctx.recall),
+    tools: [RECALL_CONTEXT_DEFINITION]
   }
 ];
 

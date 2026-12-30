@@ -9,6 +9,7 @@ import type { McpCallAudit } from "@codebase-tutor/domain";
 import type { FileReadRecord } from "./read-file.js";
 import type { CodeSearchRecord, SearchCorpus } from "./search-code.js";
 import { askBody, type AskClaimAudit, type AskFacet, type AskResume, type AskUserAudit } from "./ask-user.js";
+import { foldedWithRefContent, recallSlice, type ToolResultArchive } from "./recall-context.js";
 import { registryFor } from "./tools/registry.js";
 import { exposeTools, toolIndexBrief } from "./tools/exposure.js";
 import { catalogOf } from "./tools/catalog.js";
@@ -166,6 +167,8 @@ export interface TurnCheckpointChannel {
   claimAsk?: (pendingToolCallId: string, promptHash: string) => { round: number; state: TurnLoopState } | undefined;
   save: (inputHash: string, state: TurnLoopState, stoppedReason?: string, ask?: { promptHash: string; pendingToolCallId: string }) => void;
   clear: () => void;
+  /** 折叠工具结果时的原文归档；提供时折叠占位带 ref，并挂载 recall_context 供模型分段取回。 */
+  archive?: ToolResultArchive;
 }
 
 /** 工具轮数兜底上限；实际预算限制由每轮预算检查负责，读文件不限总次数，只限制单次窗口大小。 */
@@ -226,7 +229,14 @@ export async function completeWithReadTool(input: ReadToolLoopInput): Promise<Re
     ...(input.ask ? { ask: input.ask } : {}),
     ...(input.external ? { external: input.external } : {}),
     ...(input.signal ? { signal: input.signal } : {}),
-    ...(input.onProgress ? { onProgress: input.onProgress } : {})
+    ...(input.onProgress ? { onProgress: input.onProgress } : {}),
+    ...(input.checkpoint?.archive ? {
+      recall: (ref: string, offset?: number, maxChars?: number): { text: string; ok: boolean } => {
+        const entry = input.checkpoint?.archive?.get(ref);
+        if (!entry) return { text: `找不到 ref="${ref}" 对应的折叠原文：可能已过保留期或不属于当前会话。请换参数重新读取原文件，或基于已有结论回答。`, ok: false };
+        return recallSlice(entry, offset, maxChars);
+      }
+    } : {})
   };
   const registry = registryFor(baseContext);
   const exposure = exposeTools(registry, baseContext);
@@ -327,7 +337,7 @@ export async function completeWithReadTool(input: ReadToolLoopInput): Promise<Re
       resumedFromRound = restored.round;
 
       input.onProgress?.({ type: "thinking" });
-      compactTurnContext(messages);
+      compactTurnContext(messages, { ...(input.checkpoint?.archive ? { archive: input.checkpoint.archive } : {}) });
       completion = await askModel({ system, messages, tools, maxTokens, temperature, scene: input.scene, signal: input.signal }, "续跑");
     } else {
       input.onProgress?.({ type: "thinking" });
@@ -364,7 +374,7 @@ export async function completeWithReadTool(input: ReadToolLoopInput): Promise<Re
         messages.push({ role: "tool", toolCallId: call.id, content: refusal });
       }
       input.onProgress?.({ type: "thinking" });
-      compactTurnContext(messages, { keepToolResults: true });
+      compactTurnContext(messages, { keepToolResults: true, ...(input.checkpoint?.archive ? { archive: input.checkpoint.archive } : {}) });
       completion = await askModel({ system, messages, maxTokens, temperature, scene: input.scene, signal: input.signal }, "到限收尾");
       usage = addUsage(usage, completion.usage);
       break;
@@ -416,7 +426,7 @@ export async function completeWithReadTool(input: ReadToolLoopInput): Promise<Re
     }
     input.checkpoint?.save(inputHash, snapshot());
     input.onProgress?.({ type: "thinking" });
-    compactTurnContext(messages);
+    compactTurnContext(messages, { ...(input.checkpoint?.archive ? { archive: input.checkpoint.archive } : {}) });
     completion = await askModel({ system, messages, tools, maxTokens, temperature, scene: input.scene, signal: input.signal }, "模型思考中");
     usage = addUsage(usage, completion.usage);
   }
@@ -475,13 +485,17 @@ function foldedContent(content: string): string {
  * 就地压缩，只改正文与 reasoning，不删消息。
  * reasoning 一律丢（下一轮用不上）；正文折叠看窗口占用，`keepToolResults` 时不折正文。
  */
-export function compactTurnContext(messages: LlmMessage[], options: { keepToolResults?: boolean; keepRounds?: number; window?: number } = {}): boolean {
+export function compactTurnContext(messages: LlmMessage[], options: { keepToolResults?: boolean; keepRounds?: number; window?: number; archive?: ToolResultArchive } = {}): boolean {
   const window = options.window ?? contextWindowTokens();
   const foldBodies = !options.keepToolResults && estimateTokens(messages) >= window * CONTEXT_FOLD_AT;
   const keepRounds = Math.max(1, options.keepRounds ?? TOOL_CONTEXT_KEEP_ROUNDS);
   const roundStarts: number[] = [];
+  const callMeta = new Map<string, { name: string; argsSummary: string }>();
   for (let index = 0; index < messages.length; index += 1) {
     if (messages[index].role === "assistant" && messages[index].toolCalls?.length) roundStarts.push(index);
+    for (const call of messages[index].toolCalls ?? []) {
+      callMeta.set(call.id, { name: call.name, argsSummary: call.argumentsJson.replace(/\s+/g, " ").slice(0, 120) });
+    }
   }
   const newestRound = roundStarts.length ? roundStarts[roundStarts.length - 1] : undefined;
   const foldBoundary = roundStarts.length ? roundStarts[Math.max(0, roundStarts.length - keepRounds)] : 0;
@@ -489,7 +503,20 @@ export function compactTurnContext(messages: LlmMessage[], options: { keepToolRe
     const message = messages[index];
     if (message.role === "assistant" && index !== newestRound) message.reasoningContent = undefined;
     if (!foldBodies || index >= foldBoundary) continue;
-    if (message.role === "tool" && message.content.length > FOLD_MIN_CHARS) message.content = foldedContent(message.content);
+    if (message.role !== "tool" || message.content.length <= FOLD_MIN_CHARS) continue;
+    if (options.archive && message.toolCallId) {
+      const meta = callMeta.get(message.toolCallId);
+      const saved = options.archive.save({
+        toolCallId: message.toolCallId,
+        toolName: meta?.name ?? "tool",
+        argsSummary: meta?.argsSummary ?? "",
+        content: message.content
+      });
+      // 归档写失败时不折叠这一条，避免原文无处可查却丢了上下文。
+      if (saved) message.content = foldedWithRefContent(message.content, message.toolCallId, meta?.name ?? "tool", meta?.argsSummary ?? "");
+      continue;
+    }
+    message.content = foldedContent(message.content);
   }
   return foldBodies;
 }

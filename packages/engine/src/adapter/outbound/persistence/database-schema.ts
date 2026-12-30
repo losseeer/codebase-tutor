@@ -101,6 +101,17 @@ export const DATABASE_SCHEMA_SQL = `
         PRIMARY KEY(repository_id, diagram_id)
       );
       CREATE INDEX IF NOT EXISTS diagram_pending_thread ON diagram_pending(thread_id);
+      -- 折叠出窗口的工具结果原文：按会话与调用 id 存取，随会话清理或超过保留时长删除。
+      CREATE TABLE IF NOT EXISTS tool_result_archive (
+        thread_id TEXT NOT NULL,
+        tool_call_id TEXT NOT NULL,
+        tool_name TEXT NOT NULL,
+        args_summary TEXT NOT NULL,
+        content TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY(thread_id, tool_call_id)
+      );
+      CREATE INDEX IF NOT EXISTS tool_result_archive_updated ON tool_result_archive(updated_at);
       CREATE INDEX IF NOT EXISTS chat_message_session ON chat_message(session_id, created_at);
       CREATE INDEX IF NOT EXISTS chat_session_repo ON chat_session(repository_id, scope, deleted_at);
 `;
