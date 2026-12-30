@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactElement } from "rea
 import { Navigate, Route, Routes, Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import type { AgentScope } from "@codebase-tutor/contract";
 import type { RepositoryCatalogEntry, RepositoryFreshness, Workspace as _Workspace } from "./api/client";
-import { ApiError, api, isNotFound } from "./api/client";
+import { ApiError, api, isNotFound, subscribeServerEvents } from "./api/client";
 import { AgentRail } from "./agent/AgentRail";
 import { LlmSettingsControl } from "./agent/LlmSettings";
 import { AgentTraceBall } from "./agent/AgentTraceBall";
@@ -154,6 +154,23 @@ export function App(): ReactElement {
     window.addEventListener("online", retry);
     return () => { window.removeEventListener("online", retry); };
   }, [engineUnreachable]);
+  // 重新分析完成后 freshness 需重取，否则过期横幅一直停在旧判定；不影响 workspaceReady 避免闪 Loading。
+  const refreshFreshness = useCallback(async (repositoryId: string): Promise<void> => {
+    try {
+      const mounted = await api.mountRepository(repositoryId);
+      if (workspaceIdRef.current === repositoryId) setFreshness(mounted.freshness);
+      await refreshCatalog();
+    } catch {
+      // 刷新失败保留当前读数，下次挂载或事件会再试
+    }
+  }, [refreshCatalog]);
+  useEffect(() => {
+    const repositoryId = workspace?.repositoryId;
+    if (!repositoryId) return;
+    return subscribeServerEvents((event) => {
+      if (event.type === "repository.updated" && event.payload.repositoryId === repositoryId && !event.payload.error) void refreshFreshness(repositoryId);
+    });
+  }, [workspace?.repositoryId, refreshFreshness]);
   const chat = useScopedChat(workspace?.repositoryId ?? "");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   /** 用户头像菜单与画像面板：用户相关的入口都收在这个折叠菜单里。 */
@@ -303,7 +320,7 @@ export function App(): ReactElement {
             <Routes>
               {/* 根路径固定落导入页 */}
               <Route path="/" element={<Navigate to="/import" replace />} />
-              <Route path="/import" element={<ImportPage onImported={(next) => { updateWorkspace(next); chat.reloadRepositoryData(); }} workspace={workspace} catalog={catalog} onSwitchRepository={switchRepository} onOpenRepository={openRepository} onForget={forgetRepository} />} />
+              <Route path="/import" element={<ImportPage onImported={(next) => { updateWorkspace(next); chat.reloadRepositoryData(); void refreshFreshness(next.repositoryId); }} workspace={workspace} catalog={catalog} onSwitchRepository={switchRepository} onOpenRepository={openRepository} onForget={forgetRepository} />} />
               <Route path="/insights" element={guard(workspace, workspaceReady, <InsightsPage workspace={workspace!} />, pending)} />
               <Route path="/app" element={guard(workspace, workspaceReady, <Workbench workspace={workspace!} chat={chat} />, pending)} />
               <Route path="/course" element={<Navigate to="/app?workspace=map" replace />} />
