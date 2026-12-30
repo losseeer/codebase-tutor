@@ -69,6 +69,30 @@ describe("请求超时的运行时旋钮", () => {
     expect((cleared.json() as { activeTimeoutMs: number }).activeTimeoutMs).toBe(before.activeTimeoutMs);
   });
 
+  it("换模型时保留仍受支持的思考档位，不支持则回落 auto", async () => {
+    try {
+      const setMax = await fx.app.inject({ method: "PUT", url: "/api/llm/settings", payload: { model: "deepseek-v4-flash", thinking: "max" } });
+      expect(setMax.statusCode).toBe(200);
+      expect((setMax.json() as { thinking?: string }).thinking).toBe("max");
+
+      const incompatible = await fx.app.inject({ method: "PUT", url: "/api/llm/settings", payload: { model: "kimi-k2.5" } });
+      expect(incompatible.statusCode).toBe(200);
+      expect((incompatible.json() as { thinking?: string }).thinking, "kimi-k2.5 不支持 max，切模型时回落 auto").toBe("auto");
+
+      const setHigh = await fx.app.inject({ method: "PUT", url: "/api/llm/settings", payload: { model: "kimi-k3", thinking: "high" } });
+      expect(setHigh.statusCode).toBe(200);
+      const kept = await fx.app.inject({ method: "PUT", url: "/api/llm/settings", payload: { model: "gpt-5" } });
+      expect(kept.statusCode).toBe(200);
+      expect((kept.json() as { thinking?: string }).thinking, "gpt-5 同样支持 high，切模型不应清掉").toBe("high");
+
+      const noEffort = await fx.app.inject({ method: "PUT", url: "/api/llm/settings", payload: { model: "kimi-k2.7-code" } });
+      expect(noEffort.statusCode).toBe(200);
+      expect((noEffort.json() as { thinking?: string }).thinking, "k2.7-code 无档位，回落 auto").toBe("auto");
+    } finally {
+      await fx.app.inject({ method: "PUT", url: "/api/llm/settings", payload: { model: "fixture-model", thinking: "auto" } });
+    }
+  });
+
   it("越界或读不出数字就当场拒，不改内存态", async () => {
     const before = (await fx.app.inject({ method: "GET", url: "/api/llm/settings" })).json() as { activeTimeoutMs: number };
     for (const raw of ["999999", "500", "abc", "-1"]) {

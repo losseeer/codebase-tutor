@@ -102,8 +102,17 @@ function parseEnvOverrides(): ModelEntry[] {
 export function resolveModelCapabilities(model: string): ModelCapabilities {
   const slug = model.trim();
   const candidates = slug.includes("/") ? [slug, slug.slice(slug.lastIndexOf("/") + 1)] : [slug];
-  const entry = parseEnvOverrides().find((item) => candidates.some((candidate) => candidate.startsWith(item.prefix)))
-    ?? BUILTIN_CAPABILITIES.find((item) => candidates.some((candidate) => candidate.startsWith(item.prefix)));
+  const matches = (item: ModelEntry): boolean => candidates.some((candidate) => candidate.startsWith(item.prefix));
+  const override = parseEnvOverrides().find(matches);
+  const builtin = BUILTIN_CAPABILITIES.find(matches);
+  // 环境变量只覆盖思考样式；内置条目已有的请求约束（不传温度、输出下限）仍沿用
+  const entry = override
+    ? {
+        ...override,
+        ...(override.explicitTemperature === undefined && builtin?.explicitTemperature !== undefined ? { explicitTemperature: builtin.explicitTemperature } : {}),
+        ...(override.minOutputTokens === undefined && builtin?.minOutputTokens !== undefined ? { minOutputTokens: builtin.minOutputTokens } : {})
+      }
+    : builtin;
   if (!entry) return { thinking: { style: "unknown", efforts: {} }, explicitTemperature: true, minOutputTokens: 0 };
   return {
     thinking: entry.capability,

@@ -94,6 +94,13 @@ describe("resolveThinkingCapability", () => {
     expect(resolveThinkingCapability("deepseek-v4-flash").style).toBe("openai");
   });
 
+  it("TUTOR_THINKING_STYLES 覆盖思考样式时仍保留内置的请求约束", () => {
+    process.env.TUTOR_THINKING_STYLES = "kimi-k3=deepseek";
+    resetThinkingEnvCacheForTests();
+    expect(resolveThinkingCapability("kimi-k3").style).toBe("deepseek");
+    expect(resolveModelCapabilities("kimi-k3")).toMatchObject({ explicitTemperature: false, minOutputTokens: 16_000 });
+  });
+
   it("TUTOR_THINKING_STYLES 非法条目被跳过并告警", () => {
     const warnings: string[] = [];
     const original = console.warn;

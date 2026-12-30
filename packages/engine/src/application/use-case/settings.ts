@@ -115,12 +115,21 @@ export function updateLlmSettingsUseCase(patch: LlmSettingsPatch): SettingsResul
   const timeoutMs = patch.timeoutMs === undefined ? undefined : normalizeTimeoutMs(patch.timeoutMs);
   if (patch.timeoutMs !== undefined && timeoutMs === undefined) return { ok: false, failure: { kind: "timeout-invalid" } };
 
-  if (body.thinking && body.thinking !== "auto") {
-    const model = resolveLlmConfig({ ...getLlmRuntimeSettings(), ...(provider === undefined ? {} : { provider }), ...(typeof body.model === "string" ? { model: body.model } : {}) }).model;
-    if (!isThinkingEffortSupported(model, body.thinking as ThinkingEffort)) {
-      return { ok: false, failure: { kind: "model-thinking-incompatible", model, thinking: body.thinking, supported: supportedThinkingEfforts(resolveThinkingCapability(model)) } };
+  const currentSettings = getLlmRuntimeSettings();
+  const nextModel = resolveLlmConfig({
+    ...currentSettings,
+    ...(provider === undefined ? {} : { provider }),
+    ...(typeof body.model === "string" ? { model: body.model } : {})
+  }).model;
+  const requestedThinking = body.thinking as "auto" | ThinkingEffort | undefined;
+  if (requestedThinking && requestedThinking !== "auto") {
+    if (!isThinkingEffortSupported(nextModel, requestedThinking)) {
+      return { ok: false, failure: { kind: "model-thinking-incompatible", model: nextModel, thinking: requestedThinking, supported: supportedThinkingEfforts(resolveThinkingCapability(nextModel)) } };
     }
   }
+  // 换模型时保留仍受支持的思考档位；新模型不支持则回落 auto，避免下一次请求在发前校验抛错
+  const keepThinking = currentSettings.thinking === "auto" || isThinkingEffortSupported(nextModel, currentSettings.thinking);
+  const thinking = requestedThinking ?? (keepThinking ? undefined : "auto");
   setLlmRuntimeSettings({
     ...(provider === undefined ? {} : { provider }),
     ...(typeof body.model === "string" ? { model: body.model } : {}),
@@ -128,7 +137,7 @@ export function updateLlmSettingsUseCase(patch: LlmSettingsPatch): SettingsResul
     ...(apiKey === undefined ? {} : { apiKey }),
     ...pricingPatch,
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
-    thinking: body.thinking as ThinkingEffort
+    thinking
   });
   // 界面改的是当前配置的连接字段：同步回配置，避免两份显示不一致
   const current = getLlmRuntimeSettings();
