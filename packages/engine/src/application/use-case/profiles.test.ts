@@ -76,18 +76,19 @@ describe("网络错误原因", () => {
 
 
 describe("测试连接对固定参数模型的处理", () => {
-  it("kimi-k3 预检：不发 temperature / thinking，按模型默认思考通过", async () => {
+  it("kimi-k3 预检：轻量探活不发思考字段、不套 16000 输出下限，正文被思考吃空也算连通", async () => {
     const dir = mkdtempSync(join(tmpdir(), "tutor-preflight-"));
     const savedLog = process.env.TUTOR_LLM_LOG;
     process.env.TUTOR_LLM_LOG = join(dir, "llm.log");
     let captured: Record<string, unknown> | undefined;
     vi.stubGlobal("fetch", vi.fn(async (_url: unknown, init?: RequestInit) => {
       captured = JSON.parse(String(init?.body)) as Record<string, unknown>;
-      return new Response(JSON.stringify({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } }), { status: 200, headers: { "content-type": "application/json" } });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "", reasoning_content: "思考中" }, finish_reason: "length" }] }), { status: 200, headers: { "content-type": "application/json" } });
     }));
     try {
       const result = await testProfileUseCase({ provider: "openai-compatible", model: "kimi-k3", baseUrl: "https://kimi.example.com/v1", apiKey: "fixture-key" });
-      expect(result).toEqual({ ok: true });
+      expect(result, "端点已响应但正文被截断为空，仍应判连通").toEqual({ ok: true });
+      expect(captured?.max_tokens, "探活直接发最小预算，不被 K3 的 16000 下限抬高").toBe(16);
       expect(captured?.temperature, "固定温度模型不能显式传 temperature").toBeUndefined();
       expect(captured?.thinking).toBeUndefined();
       expect(captured?.reasoning_effort).toBeUndefined();

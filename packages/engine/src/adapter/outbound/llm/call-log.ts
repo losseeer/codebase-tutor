@@ -119,6 +119,30 @@ export class LoggingLlmProvider implements LlmProvider {
     this.modelVersion = inner.modelVersion;
   }
 
+  async probe(): Promise<void> {
+    const started = Date.now();
+    const base = {
+      at: new Date(started).toISOString(),
+      tier: this.tier,
+      scene: "profile.preflight",
+      provider: this.name,
+      model: this.modelVersion,
+      thinking: "auto",
+      traceId: currentTraceId(),
+      threadId: currentThreadId(),
+      actor: null,
+      outbound: outboundFingerprint({ system: "", user: "ping" })
+    };
+    try {
+      if (!this.inner.probe) throw new Error("当前模型提供方不支持连通性检查");
+      await this.inner.probe();
+      logLlmCall({ ...base, ok: true, ms: Date.now() - started });
+    } catch (error) {
+      logLlmCall({ ...base, ok: false, ms: Date.now() - started, error: describeError(error) });
+      throw error;
+    }
+  }
+
   async complete(input: LlmCompletionInput): Promise<LlmCompletion> {
     const started = Date.now();
     const base = {

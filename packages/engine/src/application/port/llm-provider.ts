@@ -98,6 +98,8 @@ export interface LlmProvider {
   readonly name: string;
   readonly modelVersion: string;
   complete(input: LlmCompletionInput): Promise<LlmCompletion>;
+  /** 轻量探活：只确认端点可达，不要求正文，也不套用思考预留与输出上限；不支持时省略。 */
+  probe?(): Promise<void>;
 }
 
 export interface TeachingProviderStatus {

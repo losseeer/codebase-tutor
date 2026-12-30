@@ -206,6 +206,16 @@ export class OpenAICompatibleProvider implements LlmProvider {
     return attempt.completion;
   }
 
+  /** 轻量探活：只发最小 chat 请求确认端点可达；不看正文，也不套用思考预留与输出上限。 */
+  async probe(): Promise<void> {
+    const body = await this.requestJson(`${this.options.endpoint.replace(/\/$/, "")}/chat/completions`, {
+      model: this.options.model,
+      max_tokens: 16,
+      messages: [{ role: "user", content: "ping" }]
+    }) as { choices?: unknown };
+    if (!Array.isArray(body.choices)) throw new Error("模型服务返回格式异常");
+  }
+
   private static truncatedError(budget: OutputBudget): Error {
     const head = `LLM 补全被 max_tokens=${String(budget.maxTokens)} 截断且正文为空：推理模型的思考 token 计入这个上限。`;
     if (budget.atCap) {
@@ -302,6 +312,11 @@ export class RetryLlmProvider implements LlmProvider {
     this.modelVersion = primary.modelVersion;
   }
 
+  async probe(): Promise<void> {
+    if (!this.primary.probe) throw new Error("当前模型提供方不支持连通性检查");
+    await this.primary.probe();
+  }
+
   async complete(input: LlmCompletionInput): Promise<LlmCompletion> {
     let lastError: unknown;
     const attemptMs: number[] = [];
@@ -354,6 +369,11 @@ export class ThinkingOverrideLlmProvider implements LlmProvider {
   constructor(private readonly inner: LlmProvider, private readonly effort: "auto" | ThinkingEffort) {
     this.name = effort === "auto" ? inner.name : `${inner.name} (thinking:${effort})`;
     this.modelVersion = inner.modelVersion;
+  }
+
+  async probe(): Promise<void> {
+    if (!this.inner.probe) throw new Error("当前模型提供方不支持连通性检查");
+    await this.inner.probe();
   }
 
   async complete(input: LlmCompletionInput): Promise<LlmCompletion> {
