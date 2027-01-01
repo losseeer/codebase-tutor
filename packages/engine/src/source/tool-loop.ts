@@ -494,7 +494,7 @@ export function compactTurnContext(messages: LlmMessage[], options: { keepToolRe
   for (let index = 0; index < messages.length; index += 1) {
     if (messages[index].role === "assistant" && messages[index].toolCalls?.length) roundStarts.push(index);
     for (const call of messages[index].toolCalls ?? []) {
-      callMeta.set(call.id, { name: call.name, argsSummary: call.argumentsJson.replace(/\s+/g, " ").slice(0, 120) });
+      callMeta.set(call.id, { name: call.name, argsSummary: maskSecrets(call.argumentsJson).text.replace(/\s+/g, " ").slice(0, 120) });
     }
   }
   const newestRound = roundStarts.length ? roundStarts[roundStarts.length - 1] : undefined;
