@@ -61,6 +61,13 @@ describe("候选摘录窗口（startLine）", () => {
     const issues = guardLlmProposal(proposal({ anchors: [{ path: "src/deep.ts", line: 10 }] }), windowed);
     expect(issues.some((issue) => issue.check === "fact")).toBe(true);
   });
+
+  it("给了 endLine 时上界按摘录最后一行算，不按文件总行数", () => {
+    const excerpted: GuardCandidate[] = [{ path: "src/deep.ts", excerpt: "100| ...\n120| ...", lineCount: 200, startLine: 100, endLine: 120 }];
+    expect(guardLlmProposal(proposal({ anchors: [{ path: "src/deep.ts", line: 120, endLine: 120 }] }), excerpted)).toEqual([]);
+    const issues = guardLlmProposal(proposal({ anchors: [{ path: "src/deep.ts", line: 150 }] }), excerpted);
+    expect(issues.some((issue) => issue.check === "fact" && issue.message.includes("100-120"))).toBe(true);
+  });
 });
 
 /** 长度口径的两端都在这一条链上：守门只拦废件，标题上限由出题侧解析时截（拒题等于让用户徒耗这一次调用）。 */

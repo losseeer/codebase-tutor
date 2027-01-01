@@ -1,7 +1,7 @@
 /** 技能文件的公共规范：frontmatter 解析、名称与描述上限；加载与校验共用，避免口径漂移。 */
 
 export const DESCRIPTION_MAX = 1024;
-/** 正文与 Markdown 附属文件的字符上限；与运行时读取共用同一口径。 */
+/** 正文与 Markdown 附属文件的字符上限；JSON 附属文件不截断（保持可解析），与运行时读取共用同一口径。 */
 export const PAYLOAD_CHARS = 12_000;
 export const SKILL_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 

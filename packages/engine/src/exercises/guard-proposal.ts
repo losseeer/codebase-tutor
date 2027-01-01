@@ -9,10 +9,11 @@ import type { RubricCriterion } from "@codebase-tutor/domain";
 export interface GuardCandidate {
   path: string;
   excerpt: string;
+  /** 摘录所在文件的总行数；未提供 `endLine` 时作为摘录上界。 */
   lineCount: number;
-  /** 摘录的起始行，默认 1；锚点行号要落在 [startLine, lineCount] 内。 */
+  /** 摘录的起始行，默认 1；锚点行号要落在 [startLine, endLine ?? lineCount] 内。 */
   startLine?: number;
-  /** 摘录实际给到的最后一行（文件真实行号）。 */
+  /** 摘录实际给到的最后一行（文件真实行号）；缺省时按 `lineCount`。 */
   endLine?: number;
   /** 摘录里隐去的疑似密钥处数。 */
   masked?: number;
@@ -66,11 +67,12 @@ export function guardLlmProposal(proposal: LlmExerciseProposal, candidates: Guar
       continue;
     }
     const startLine = candidate.startLine ?? 1;
-    if (!Number.isInteger(anchor.line) || anchor.line < startLine || anchor.line > candidate.lineCount) {
-      issues.push({ check: "fact", message: `锚点 ${anchor.path}:${anchor.line} 行号超出候选摘录范围（${startLine}-${candidate.lineCount}）` });
+    const endLine = candidate.endLine ?? candidate.lineCount;
+    if (!Number.isInteger(anchor.line) || anchor.line < startLine || anchor.line > endLine) {
+      issues.push({ check: "fact", message: `锚点 ${anchor.path}:${anchor.line} 行号超出候选摘录范围（${startLine}-${endLine}）` });
       continue;
     }
-    if (anchor.endLine !== undefined && (anchor.endLine < anchor.line || anchor.endLine > candidate.lineCount)) {
+    if (anchor.endLine !== undefined && (anchor.endLine < anchor.line || anchor.endLine > endLine)) {
       issues.push({ check: "fact", message: `锚点 ${anchor.path} 结束行 ${anchor.endLine} 无效` });
     }
   }
