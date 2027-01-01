@@ -505,6 +505,7 @@ export function compactTurnContext(messages: LlmMessage[], options: { keepToolRe
     if (!foldBodies || index >= foldBoundary) continue;
     if (message.role !== "tool" || message.content.length <= FOLD_MIN_CHARS) continue;
     if (options.archive && message.toolCallId) {
+      if (options.archive.get(message.toolCallId)) continue;
       const meta = callMeta.get(message.toolCallId);
       const saved = options.archive.save({
         toolCallId: message.toolCallId,
